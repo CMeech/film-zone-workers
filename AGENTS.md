@@ -30,6 +30,12 @@ FilmZone is a server-rendered Flask application for coaching high-school boys vo
 - Coach login uses username/password; player login uses a shared access code. Both create an opaque token stored in Flask-Caching and put that token in the signed Flask session cookie.
 - State-changing browser requests must include the CSRF token from `<meta name="csrf-token">` as `X-CSRFToken` (or submit a protected form).
 
+## D1 query cost
+
+- **D1 is the Workers production database.** Usage counts rows scanned, including rows the query discards. Prioritize read savings on frequent queries.
+- Reuse existing keys and add only targeted indexes through new migrations. Keep team filters in parameterized SQL.
+- For hot queries, inform the developer to compare `EXPLAIN QUERY PLAN` and staging D1 `meta.rows_read` before and after. Verify that unrelated teams do not inflate team-scoped reads.
+
 ## Concurrency and state
 
 - Production can serve requests concurrently. Do not put request or user state in module globals. Flask `g` is request-local and is the established location for profile/team context.

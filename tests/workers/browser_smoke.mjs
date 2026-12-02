@@ -28,6 +28,14 @@ try {
     assert.equal(response.status(), 200);
     assert.equal(await page.locator("h1").innerText(), "Spike Team One");
     assert.equal(await page.locator("#spike-resource").innerText(), "Found");
+
+    const announcements = page.waitForResponse(response =>
+      new URL(response.url()).pathname === "/announcements/team"
+    );
+    await page.goto(origin + "/dashboard/");
+    assert.equal((await announcements).status(), 200);
+    await page.locator("#announcements-page h3").first().waitFor();
+    assert.equal(await page.locator("#announcements-page h3").first().innerText(), "Spike Coach");
     assert.deepEqual(errors, []);
     console.log(`Authenticated SSR passed at ${viewport.width}x${viewport.height}`);
     await context.close();

@@ -25,6 +25,11 @@ COPY --from=assets /app/static public/static
 COPY pyproject.toml wrangler.jsonc ./
 COPY tests/workers/fixture.sql tests/workers/spike_checks.py ./
 COPY src/worker.py src/
+COPY tests/workers/query_audit.py src/
+COPY db/migrations dbmate-migrations
+RUN mkdir migrations && for migration in dbmate-migrations/*.sql; do \
+    awk '/^-- migrate:down/{exit} !/^-- migrate:up/' "$migration" > "migrations/${migration##*/}"; \
+    done
 RUN uv sync
 
 FROM mcr.microsoft.com/playwright:v1.62.1-noble AS browser

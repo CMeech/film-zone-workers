@@ -1,7 +1,7 @@
 from datetime import date
 from typing import List
 
-from features.db.db import fetch_all, fetch_one, execute_modifying_query
+from features.db.db import fetch_all, fetch_one
 from features.announcements.announcement import Announcement
 
 def _row_to_dict(row) -> dict:
@@ -28,17 +28,13 @@ def create_announcement(author: str, message: str, team_id: int, title: str) -> 
     query = """
             INSERT INTO Announcements (author, title, message, date, team_id)
             VALUES (?, ?, ?, ?, ?)
+            RETURNING id, author,
+                      (SELECT display_name FROM Users WHERE username = Announcements.author),
+                      message, date, team_id, title
             """
     current_date = date.today()
     params = (author, title, message, current_date, team_id)
-    execute_modifying_query(query, params)
-    result_query = """
-                   SELECT a.id, a.author, u.display_name, a.message, a.date, a.team_id, a.title
-                   FROM Announcements a
-                            JOIN Users u ON a.author = u.username
-                   WHERE a.author = ? AND a.title = ? AND a.message = ? AND a.date = ? AND a.team_id = ?
-                   """
-    result = fetch_one(result_query, params)
+    result = fetch_one(query, params)
     return Announcement.from_dict(_row_to_dict(result))
 
 def get_announcements_by_team_id(team_id: int) -> List[Announcement]:
@@ -47,7 +43,7 @@ def get_announcements_by_team_id(team_id: int) -> List[Announcement]:
             FROM Announcements a
                      JOIN Users u ON a.author = u.username
             WHERE a.team_id = ?
-            ORDER BY a.date DESC
+            ORDER BY a.date DESC, a.id DESC
             """
     params = (team_id,)
     result = fetch_all(query, params)

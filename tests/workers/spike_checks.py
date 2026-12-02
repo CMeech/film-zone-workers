@@ -72,21 +72,65 @@ def test_concurrent_ssr_uses_request_local_context_and_team_scoped_bindings():
     assert len(set(nonces)) == len(nonces)
 
 
-def test_batch_commit_and_rollback_require_csrf():
-    cookie = fixture_cookie("coach", 1, 1)
-    status, _, _ = request("POST", "/_spike/batch", cookie=cookie)
-    assert status == 400
-
+def coach_session(team):
+    cookie = fixture_cookie("coach", team, team)
     status, headers, body = request("GET", "/_spike/team", cookie=cookie)
     assert status == 200, body
     csrf = re.search(r'<meta name="csrf-token" content="([^"]+)">', body).group(1)
-    cookie = headers["Set-Cookie"].split(";", 1)[0] + "; activeTeamId=1"
+    cookie = headers["Set-Cookie"].split(";", 1)[0] + f"; activeTeamId={team}"
+    return cookie, csrf
+
+
+def test_batch_commit_and_rollback_require_csrf():
+    cookie, csrf = coach_session(1)
+    status, _, _ = request("POST", "/_spike/batch", cookie=cookie)
+    assert status == 400
     status, _, body = request("POST", "/_spike/batch", cookie=cookie, csrf=csrf)
     assert status == 200, body
     result = json.loads(body)
     assert result["batch_success"] == [True, True]
     assert result["batch_writes"] >= 1
     assert result["remaining"] == 0
+    writes = result["file_insert_writes"]
+    assert writes["indexed"] > writes["scan"] >= 1
+    print(f"File insert rows_written: {writes}")
+
+
+def test_concurrent_repository_inserts_and_team_scoped_reads():
+    # Each request’s event, game, announcement, and resource lists include
+    # its own new records and exclude the other team’s new records.
+    def exercise(team):
+        cookie, csrf = coach_session(team)
+        status, _, body = request("POST", "/_spike/repositories", cookie=cookie, csrf=csrf)
+        assert status == 200, body
+        result = json.loads(body)
+        game = result["game"]
+        assert game["team_id"] == team
+        assert game["event_id"] == result["event"]
+        assert game["event_date"] == "2026-12-01 00:00:00"
+        assert game["game_data"] == {}
+        assert game["final_score"] is None
+        assert result["author"] == "Spike Coach"
+        for row_type, key in [
+            ("events", "event"), ("announcements", "announcement"), ("resources", "resource")
+        ]:
+            assert result[key] in result["lists"][row_type]
+        assert game["id"] in result["lists"]["games"]
+        return result
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(exercise, [1, 2, 1, 2]))
+
+    for key in ("team", "player", "event", "announcement", "resource"):
+        assert len({result[key] for result in results}) == 4
+    assert len({result["game"]["id"] for result in results}) == 4
+    for result in results:
+        for other in results:
+            if result["game"]["team_id"] != other["game"]["team_id"]:
+                assert other["game"]["id"] not in result["lists"]["games"]
+                assert other["event"] not in result["lists"]["events"]
+                assert other["announcement"] not in result["lists"]["announcements"]
+                assert other["resource"] not in result["lists"]["resources"]
 
 
 def test_assets_and_non_spike_routes():
@@ -99,3 +143,35 @@ def test_assets_and_non_spike_routes():
     status, _, body = request("GET", "/actuator/health")
     assert (status, body) == (200, "OK")
     assert request("GET", "/games/list")[0] == 404
+
+
+def test_team_query_plans_and_rows_read():
+    indexes = {
+        "events": "events_team_date",
+        "announcement_count": "announcements_team_date_id",
+        "announcement_page": "announcements_team_date_id",
+        "games": "games_team",
+        "files": "files_team_filename",
+    }
+    for team_id in (1, 3):
+        status, _, body = request(
+            "GET", "/_spike/query-plans", cookie=fixture_cookie("coach", team_id, team_id)
+        )
+        assert status == 200, body
+        results = json.loads(body)
+        print(f"Team {team_id}: {json.dumps(results, sort_keys=True)}")
+        for key, index in indexes.items():
+            entries = results[key]
+            assert any(index in step for step in entries["indexed"]["plan"])
+            assert entries["indexed"]["rows_read"] < entries["scan"]["rows_read"]
+            if team_id == 3:
+                assert entries["indexed"]["rows_read"] <= 1
+
+
+def test_game_list_hides_event_date_for_legacy_cross_team_link():
+    status, _, body = request("GET", "/games/list/json", cookie=fixture_cookie("coach", 1, 1))
+    assert status == 200, body
+    games = json.loads(body)
+    assert all(game["team_id"] == 1 for game in games)
+    legacy_game = next(game for game in games if game["id"] == -513)
+    assert legacy_game["event_date"] is None

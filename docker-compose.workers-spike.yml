@@ -13,6 +13,7 @@ services:
       - -ec
       - |
         printf 'FILMZONE_LOCAL_SPIKE=1\n' > .dev.vars
+        uv run pywrangler d1 migrations apply filmzone-spike --local
         uv run pywrangler d1 execute filmzone-spike --local --file=fixture.sql
         printf 'FilmZone local fixture\n' > /tmp/resource.txt
         uv run pywrangler r2 object put filmzone-spike/team-1/sample.txt --local --file=/tmp/resource.txt

@@ -25,16 +25,10 @@ def create_team(year, name, logo_path) -> Team:
     query = """
         INSERT INTO Teams (year, name, logo_path)
         VALUES (?, ?, ?)
+        RETURNING id, year, name, logo_path
     """
     params = (year, name, logo_path)
-    execute_modifying_query(query, params)
-    result_query = """
-        SELECT t.id, t.year, t.name, t.logo_path
-        FROM Teams t
-        WHERE t.name = ?
-    """
-    result_params = (name,)
-    result = fetch_one(result_query, result_params)
+    result = fetch_one(query, params)
     return Team(*result)
 
 def get_teams_by_user_id(user_id) -> List[Team]:

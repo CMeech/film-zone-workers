@@ -9,7 +9,7 @@ def get_all_games_without_data(team_id: int) -> List[Game]:
                    g.event_id, g.team_id, g.is_home, g.video_url,
                    e.date
             FROM Games g
-                     LEFT JOIN Events e ON e.id = g.event_id
+                     LEFT JOIN Events e ON e.id = g.event_id AND e.team_id = g.team_id
             WHERE g.team_id = ?
             ORDER BY (e.date IS NULL) ASC, e.date DESC, g.id DESC \
             """
@@ -23,7 +23,7 @@ def get_game_by_id(game_id: int) -> Optional[Game]:
                    g.event_id, g.team_id, g.is_home, g.video_url,
                    e.date
             FROM Games g
-                     LEFT JOIN Events e ON e.id = g.event_id
+                     LEFT JOIN Events e ON e.id = g.event_id AND e.team_id = g.team_id
             WHERE g.id = ? \
             """
     result = fetch_one(query, (game_id,))
@@ -34,22 +34,12 @@ def create_game(game_data, opponent_name, final_score,
     query = """
             INSERT INTO Games (game_data, opponent_name, final_score,
                                event_id, team_id, is_home, video_url)
-            VALUES (?, ?, ?, ?, ?, ?, ?) \
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            RETURNING id
             """
     params = (game_data, opponent_name, final_score, event_id, team_id, is_home, video_url)
-    execute_modifying_query(query, params)
-
-    # Fetch last inserted (include date via JOIN)
-    result_query = """
-                   SELECT g.id, g.game_data, g.opponent_name, g.final_score,
-                          g.event_id, g.team_id, g.is_home, g.video_url,
-                          e.date
-                   FROM Games g
-                            LEFT JOIN Events e ON e.id = g.event_id
-                   WHERE g.id = (SELECT MAX(id) FROM Games)
-                   """
-    result = fetch_one(result_query, ())
-    return Game(*result)
+    game_id, = fetch_one(query, params)
+    return get_game_by_id(game_id)
 
 def update_game_details(game_id: int, event_id: Optional[int], video_url: Optional[str], final_score: Optional[str]) -> None:
     if event_id is None :

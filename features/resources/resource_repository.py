@@ -27,16 +27,10 @@ def create_resource(filename: str, file_path: str, team_id: int) -> Resource:
     query = """
             INSERT INTO Files (filename, file_path, team_id)
             VALUES (?, ?, ?) \
+            RETURNING id, filename, file_path, team_id
             """
     params = (filename, file_path, team_id)
-    execute_modifying_query(query, params)
-
-    result_query = """
-                   SELECT id, filename, file_path, team_id
-                   FROM Files
-                   WHERE file_path = ? AND team_id = ? \
-                   """
-    result = fetch_one(result_query, (file_path, team_id))
+    result = fetch_one(query, params)
     return Resource(*result)
 
 def delete_resource(resource_id: int) -> bool:

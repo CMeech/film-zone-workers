@@ -1,10 +1,20 @@
 from urllib.parse import urlsplit
 from uuid import uuid4
+from datetime import datetime
 
 from flask import render_template, request
 from pyodide.ffi import JsException, run_sync
 from workers import Response, WorkerEntrypoint, wsgi
 
+from features.announcements.announcements_repository import (
+    create_announcement, get_announcements_by_team_id_paginated,
+)
+from features.db.db import execute_batch, fetch_one
+from features.events.events_repository import create_event, get_events_in_range
+from features.games.game_repository import create_game, get_all_games_without_data
+from features.players.player_repository import create_player
+from features.resources.resource_repository import create_resource, get_resources_by_team_id
+from features.teams.team_repository import create_team
 from features.users.role import Role
 from features.users.user import User
 from libs.auth.pre_authorize import pre_authorize
@@ -14,6 +24,7 @@ from libs.auth.team_required import team_required
 from libs.cache.cache import cache
 from libs.context.user_context import get_active_team_id, get_user_profile
 from libs.init.init_app import create_app
+from query_audit import measure_file_insert_writes, measure_team_queries
 
 # this is a test file for seeing if the rest of our
 # middleware code is compatible with Cloudflare workers.
@@ -22,7 +33,7 @@ from libs.init.init_app import create_app
 app = create_app(initialize_sqlite=False, initialize_limiter=False)
 
 with app.app_context():
-    for team_id, role in [(1, "coach"), (2, "coach"), (1, "player")]:
+    for team_id, role in [(1, "coach"), (2, "coach"), (3, "coach"), (1, "player")]:
         token = f"local-fixture-{role}-{team_id}"
         user = User(team_id, token, "Local Fixture", role)
         cache.set(token, Profile(user, [team_id], token, None, None), timeout=0)
@@ -60,25 +71,65 @@ def team_page():
 def batch_probe():
     db = bindings().DB
     token = uuid4().hex
-    insert = db.prepare("INSERT INTO spike_batch VALUES (?)").bind(token)
+    insert_query = "INSERT INTO spike_batch VALUES (?)"
+    insert = db.prepare(insert_query).bind(token)
     delete = db.prepare("DELETE FROM spike_batch WHERE token = ?").bind(token)
     result = run_sync(db.batch([insert, delete]))
     try:
-        run_sync(db.batch([insert, insert]))
+        execute_batch([(insert_query, (token,)), (insert_query, (token,))])
     except JsException as error:
         if "UNIQUE constraint failed" not in str(error):
             raise
-        remaining = run_sync(
-            db.prepare("SELECT COUNT(*) AS count FROM spike_batch WHERE token = ?")
-            .bind(token)
-            .first()
-        )
+        remaining, = fetch_one("SELECT COUNT(*) FROM spike_batch WHERE token = ?", (token,))
         return {
             "batch_success": [statement.success for statement in result],
             "batch_writes": result[0].meta.rows_written,
-            "remaining": remaining.count,
+            "file_insert_writes": measure_file_insert_writes(
+                db, run_sync, get_active_team_id(), token
+            ),
+            "remaining": remaining,
         }
     return {"error": "Expected a unique constraint failure"}, 500
+
+
+@app.post("/_spike/repositories")
+@require_auth
+@pre_authorize([Role.COACH])
+@team_required
+def repository_probe():
+    team_id = get_active_team_id()
+    start = datetime(2026, 12, 1)
+    end = datetime(2026, 12, 2)
+    team = create_team(2026, "Duplicate", None)
+    player = create_player("Duplicate", None, None, None)
+    event = create_event("Duplicate", None, start, "Gym", None, team_id, "Other")
+    game = create_game("{}", "Duplicate", None, event.id, team_id, True, None)
+    announcement = create_announcement("spike-coach", "Duplicate", team_id, "Duplicate")
+    resource = create_resource("Duplicate.pdf", "duplicate.pdf", team_id)
+    page = get_announcements_by_team_id_paginated(team_id, 1, 100)
+    return {
+        "team": team.id,
+        "player": player.id,
+        "event": event.id,
+        "game": game.to_dict(),
+        "announcement": announcement.id,
+        "resource": resource.id,
+        "author": announcement.author_display_name,
+        "lists": {
+            "events": [row.id for row in get_events_in_range(start, end, team_id)],
+            "games": [row.id for row in get_all_games_without_data(team_id)],
+            "announcements": [row["id"] for row in page["announcements"]],
+            "resources": [row.id for row in get_resources_by_team_id(team_id)],
+        },
+    }
+
+
+@app.get("/_spike/query-plans")
+@require_auth
+@pre_authorize([Role.COACH])
+@team_required
+def query_plan_probe():
+    return measure_team_queries(bindings().DB, run_sync, get_active_team_id())
 
 
 class Default(WorkerEntrypoint):
@@ -93,7 +144,14 @@ class Default(WorkerEntrypoint):
             return await self.env.ASSETS.fetch(request)
         if (request.method, url.path) not in {
             ("GET", "/_spike/team"),
+            ("GET", "/_spike/query-plans"),
+            ("GET", "/dashboard/"),
+            ("GET", "/announcements/team"),
+            ("GET", "/events/calendar/range"),
+            ("GET", "/games/list/json"),
+            ("GET", "/resources/list/partial"),
             ("POST", "/_spike/batch"),
+            ("POST", "/_spike/repositories"),
             ("GET", "/actuator/health"),
             ("GET", "/auth/login/access"),
         }:

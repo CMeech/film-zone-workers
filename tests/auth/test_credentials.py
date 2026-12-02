@@ -5,6 +5,7 @@ import pytest
 from werkzeug.security import check_password_hash
 
 from features.users import user_repository
+from features.db import db
 from features.users.role import Role
 from libs.auth.credentials import hash_credential, verify_credential
 
@@ -27,7 +28,7 @@ def credential_db(tmp_path, monkeypatch):
     conn.commit()
     conn.close()
     monkeypatch.setattr(
-        user_repository,
+        db,
         "get_connection",
         lambda: sqlite3.connect(database_path),
     )

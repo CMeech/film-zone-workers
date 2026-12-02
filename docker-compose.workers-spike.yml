@@ -1,0 +1,28 @@
+services:
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.workers
+      target: worker
+    environment:
+      WRANGLER_SEND_METRICS: "false"
+    ports:
+      - "127.0.0.1:8787:8787"
+    command:
+      - sh
+      - -ec
+      - |
+        printf 'FILMZONE_LOCAL_SPIKE=1\n' > .dev.vars
+        uv run pywrangler d1 execute filmzone-spike --local --file=fixture.sql
+        printf 'FilmZone local fixture\n' > /tmp/resource.txt
+        uv run pywrangler r2 object put filmzone-spike/team-1/sample.txt --local --file=/tmp/resource.txt
+        exec uv run pywrangler dev --local --ip 0.0.0.0 --port 8787
+
+  browser:
+    profiles: [browser]
+    build:
+      context: .
+      dockerfile: Dockerfile.workers
+      target: browser
+    network_mode: service:worker
+    command: ["node", "browser_smoke.mjs"]

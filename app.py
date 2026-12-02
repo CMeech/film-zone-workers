@@ -1,10 +1,4 @@
-from flask import Flask
-from libs.init.init_app import setup_app
-
-def create_app():
-    app = Flask(__name__, static_folder='static', template_folder='templates')
-    setup_app(app)
-    return app
+from libs.init.init_app import create_app
 
 
 app = create_app()

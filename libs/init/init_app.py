@@ -1,3 +1,7 @@
+from pathlib import Path
+
+from flask import Flask
+
 from config.config import getConfig
 
 from libs.cache.cache import init_cache
@@ -21,12 +25,23 @@ def set_app_properties(app):
     app.config['MAX_CONTENT_LENGTH'] = config.MAX_CONTENT_LENGTH
     app.config['EXPLAIN_TEMPLATE_LOADING'] = config.EXPLAIN_TEMPLATE_LOADING
 
-def setup_app(app):
-    init_db()
+
+def create_app(*, initialize_sqlite=True, initialize_limiter=True):
+    root = Path(__file__).resolve().parents[2]
+    app = Flask("app", root_path=str(root))
+    return setup_app(
+        app, initialize_sqlite=initialize_sqlite, initialize_limiter=initialize_limiter
+    )
+
+
+def setup_app(app, *, initialize_sqlite=True, initialize_limiter=True):
+    if initialize_sqlite:
+        init_db()
     set_app_properties(app)
     init_cache(app)
     # Rate limiter must be setup before views are registered
-    init_limiter(app, limiter)
+    if initialize_limiter:
+        init_limiter(app, limiter)
     register_views(app)
     init_template_filters(app)
     apply_security_headers(app)

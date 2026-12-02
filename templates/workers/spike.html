@@ -1,0 +1,9 @@
+{% extends "base-nav/base-nav.html" %}
+{% block content %}
+<main>
+    <h1>{{ team_name }}</h1>
+    <p id="spike-user">{{ username }}</p>
+    <p id="spike-rows-read">{{ rows_read }}</p>
+    <p id="spike-resource">{{ 'Found' if resource_found else 'Missing' }}</p>
+</main>
+{% endblock %}

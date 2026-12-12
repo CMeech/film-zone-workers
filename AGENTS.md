@@ -10,6 +10,13 @@ FilmZone is a server-rendered Flask application for coaching high-school boys vo
 - The working tree may contain local database, upload, generated asset, IDE, or Docker changes. Do not modify, delete, or commit them unless the task explicitly includes them.
 - `static/css/tailwind.css` and `static/js/**` are generated outputs. Edit `assets/css/input.css` and `assets/js/**`, then rebuild.
 
+## Plane task requirements
+
+- Every Plane task must have a **Requirements** section written in EARS (Easy Approach to Requirements Syntax). Apply this when creating or refining a task, and check it before implementing an existing task.
+- Write one observable, verifiable requirement per statement. Use the EARS pattern that fits: “The system shall …” for always-applicable behavior, “When …, the system shall …” for an event, “While …, the system shall …” for a state, “Where …, the system shall …” for an optional feature, or “If …, then the system shall …” for unwanted behavior. Name the actual system, actor, or deliverable as appropriate, including for documentation, research, and operational tasks.
+- Cover applicable error cases, permissions, and compatibility constraints. Example: “When an authenticated coach requests the roster for their active team, FilmZone shall return only that team’s players.”
+- If an existing task lacks EARS requirements, draft them from the agreed scope before implementation. Resolve unclear or conflicting behavior with the task owner before implementing the affected work.
+
 ## Application conventions
 
 - The app factory is `app.create_app()`, with initialization coordinated by `libs/init/init_app.py`.
@@ -71,3 +78,17 @@ wrong-role, wrong-team, and valid access paths.
 - Prefer dependency seams and small repository/view extractions over a broad rewrite.
 - Do not silently fix unrelated issues discovered during a task; report them separately.
 - Treat `resources/` and `stats-data/` as runtime data, not source fixtures.
+
+## Code Review Rules
+
+### Active-team data isolation
+
+- Flag changes that let an unauthenticated user, a caller with the wrong role, or a caller from another team read or modify protected records or files. Team-scoped operations must use the active team validated for the authenticated user and enforce that boundary on every record involved, including related records such as the event linked to a game.
+
+### Compatibility with existing clients and data
+
+- Flag changes that break existing routes, form or response contracts, or loading, editing, and autosaving previously saved game stats. Preserve the existing contract and support stored game JSON, or use an explicitly approved breaking change with a data migration where needed. Flag schema changes that rewrite an already-deployed migration instead of adding a new one.
+
+### D1 reads on frequently used routes
+
+- Flag changes that make a frequently used team-scoped query scan rows for unrelated teams, even if the returned results are correct. Filter by the validated team in parameterized SQL, reuse suitable indexes, and use query plans and available D1 row-read measurements to assess the impact of changed query shapes.

@@ -12,6 +12,8 @@ FilmZone is a server-rendered Flask application for coaching high-school boys vo
 
 ## Plane task requirements
 
+Record task-specific implementation notes, one-off instructions, rationale, and verification evidence in the Plane ticket. Do not add Markdown files for these details. Keep essential project-wide instructions concise in the existing root README.
+
 - Every Plane task must have a **Requirements** section written in EARS (Easy Approach to Requirements Syntax). Apply this when creating or refining a task, and check it before implementing an existing task.
 - Write one observable, verifiable requirement per statement. Use the EARS pattern that fits: “The system shall …” for always-applicable behavior, “When …, the system shall …” for an event, “While …, the system shall …” for a state, “Where …, the system shall …” for an optional feature, or “If …, then the system shall …” for unwanted behavior. Name the actual system, actor, or deliverable as appropriate, including for documentation, research, and operational tasks.
 - Cover applicable error cases, permissions, and compatibility constraints. Example: “When an authenticated coach requests the roster for their active team, FilmZone shall return only that team’s players.”

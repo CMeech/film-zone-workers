@@ -1,6 +1,7 @@
 import pytest
 
 from config.config import getConfig
+from config.dev_config import DevConfig
 from config.env_config import DEVELOPMENT_SECRET_KEY, ConfigError, get_bool, get_int
 from config.production_config import ProductionConfig
 from config.testing_config import TestConfig as ApplicationTestConfig
@@ -98,13 +99,20 @@ def test_production_allows_explicit_insecure_cookie_override():
     assert config.SESSION_COOKIE_SECURE is False
 
 
-def test_tests_use_explicit_test_database_even_when_run_tests_is_false_string():
-    development = getConfig({"RUN_TESTS": "false", "DB_FILE": "custom.db"})
-    testing = getConfig({"RUN_TESTS": "true", "DB_FILE": "custom.db"})
+@pytest.mark.parametrize(
+    ("environ", "config_type", "expected_path"),
+    [
+        ({"RUN_TESTS": "true"}, ApplicationTestConfig, "stats-data/stats-test.db"),
+        ({"RUN_TESTS": "true", "DB_FILE": "custom.db"}, ApplicationTestConfig, "custom.db"),
+        ({"RUN_TESTS": "false", "DB_FILE": "custom.db"}, DevConfig, "custom.db"),
+    ],
+    ids=["test-default", "test-override", "development-override"],
+)
+def test_database_path_selection(environ, config_type, expected_path):
+    config = getConfig(environ)
 
-    assert development.DB_FILE == "custom.db"
-    assert isinstance(testing, ApplicationTestConfig)
-    assert testing.DB_FILE == "stats-data/stats-test.db"
+    assert isinstance(config, config_type)
+    assert config.DB_FILE == expected_path
 
 
 def test_unknown_application_environment_is_rejected():

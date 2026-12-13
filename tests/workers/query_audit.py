@@ -72,4 +72,16 @@ def measure_file_insert_writes(db, run_sync, team_id, token):
     return {
         "scan": results[0].meta.rows_written,
         "indexed": results[2].meta.rows_written,
+        "indexed_cleanup": results[3].meta.rows_written,
     }
+
+
+def measure_file_delete(db, run_sync, team_id, token):
+    insert = db.prepare("INSERT INTO Files (filename, file_path, team_id) VALUES (?, ?, ?) RETURNING id")
+    row = run_sync(insert.bind(token, token, team_id).first())
+    statement = "DELETE FROM Files WHERE id = ? AND team_id = ? AND file_path = ?"
+    params = (row.id, team_id, token)
+    plan = run_sync(db.prepare("EXPLAIN QUERY PLAN " + statement).bind(*params).all())
+    result = run_sync(db.prepare(statement).bind(*params).run())
+    return {"rows_read": result.meta.rows_read, "rows_written": result.meta.rows_written,
+            "plan": [step.detail for step in plan.results]}

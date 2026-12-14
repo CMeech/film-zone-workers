@@ -1,12 +1,14 @@
+from os import environ
+from datetime import datetime
 import re
 from urllib.parse import urlsplit
 from uuid import uuid4
-from datetime import datetime
 
 from flask import render_template, request
 from pyodide.ffi import JsException, run_sync
-from workers import Response, WorkerEntrypoint, wsgi
+from workers import Response, WorkerEntrypoint, env, wsgi
 
+from config.config import getConfig
 from features.announcements.announcements_repository import (
     create_announcement, get_announcements_by_team_id_paginated,
 )
@@ -25,13 +27,33 @@ from libs.auth.team_required import team_required
 from libs.cache.cache import cache
 from libs.context.user_context import get_active_team_id, get_user_profile
 from libs.init.init_app import create_app
+from libs.security.security_headers import CONTENT_TYPE_OPTIONS, REFERRER_POLICY
 from query_audit import measure_file_delete, measure_file_insert_writes, measure_team_queries
 
 # this is a test file for seeing if the rest of our
 # middleware code is compatible with Cloudflare workers.
 # It will be removed soon.
 
-app = create_app(initialize_sqlite=False, initialize_limiter=False)
+SESSION_COOKIE_BINDINGS = (
+    "SESSION_COOKIE_SECURE",
+    "SESSION_COOKIE_SAMESITE",
+    "SESSION_COOKIE_DOMAIN",
+    "SESSION_COOKIE_NAME",
+)
+
+# Wrangler exposes these values as bindings. Pass a copy of the settings to
+# Flask at startup without altering the process environment or other bindings.
+worker_environ = environ.copy()
+for setting in SESSION_COOKIE_BINDINGS:
+    value = getattr(env, setting, None)
+    if value is not None:
+        worker_environ[setting] = value
+
+app = create_app(
+    initialize_sqlite=False,
+    initialize_limiter=False,
+    config=getConfig(worker_environ),
+)
 
 with app.app_context():
     for team_id, role in [(1, "coach"), (2, "coach"), (3, "coach"), (1, "player")]:
@@ -134,6 +156,17 @@ def query_plan_probe():
     return measure_team_queries(bindings().DB, run_sync, get_active_team_id())
 
 
+def worker_not_found() -> Response:
+    return Response(
+        "Not Found",
+        status=404,
+        headers={
+            "X-Content-Type-Options": CONTENT_TYPE_OPTIONS,
+            "Referrer-Policy": REFERRER_POLICY,
+        },
+    )
+
+
 class Default(WorkerEntrypoint):
     async def fetch(self, request):
         url = urlsplit(request.url)
@@ -141,7 +174,7 @@ class Default(WorkerEntrypoint):
             getattr(self.env, "FILMZONE_LOCAL_SPIKE", None) != "1"
             or url.hostname not in {"localhost", "127.0.0.1"}
         ):
-            return Response("Not Found", status=404)
+            return worker_not_found()
         if url.path.startswith("/static/"):
             return await self.env.ASSETS.fetch(request)
         if (request.method, url.path) not in {
@@ -162,5 +195,5 @@ class Default(WorkerEntrypoint):
             (request.method in {"GET", "HEAD"} and re.fullmatch(r"/resources/view/[0-9]+", url.path))
             or (request.method == "DELETE" and re.fullmatch(r"/resources/delete/[0-9]+", url.path))
         ):
-            return Response("Not Found", status=404)
+            return worker_not_found()
         return await wsgi.fetch(app, request, self.env)

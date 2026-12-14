@@ -22,6 +22,7 @@ COPY libs src/libs
 COPY schemas src/schemas
 COPY templates src/templates
 COPY --from=assets /app/static public/static
+COPY src/_headers public/_headers
 COPY pyproject.toml wrangler.jsonc ./
 COPY tests/workers/fixture.sql tests/workers/spike_checks.py ./
 COPY src/worker.py src/

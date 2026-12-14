@@ -3,6 +3,7 @@ from pathlib import Path
 from flask import Flask
 
 from config.config import getConfig
+from config.env_config import EnvConfig
 
 from libs.cache.cache import init_cache
 from features.db.db import init_db
@@ -12,8 +13,7 @@ from libs.security.rate_limit import init_limiter, limiter
 from libs.template.init_template_filters import init_template_filters
 
 
-def set_app_properties(app):
-    config = getConfig()
+def set_app_properties(app: Flask, config: EnvConfig) -> None:
     app.config['SECRET_KEY'] = config.FLASK_SECRET_KEY
     app.config['SESSION_COOKIE_SECURE'] = config.SESSION_COOKIE_SECURE
     app.config['SESSION_COOKIE_NAME'] = config.SESSION_COOKIE_NAME
@@ -26,18 +26,32 @@ def set_app_properties(app):
     app.config['EXPLAIN_TEMPLATE_LOADING'] = config.EXPLAIN_TEMPLATE_LOADING
 
 
-def create_app(*, initialize_sqlite=True, initialize_limiter=True):
+def create_app(
+    *,
+    initialize_sqlite: bool = True,
+    initialize_limiter: bool = True,
+    config: EnvConfig | None = None,
+) -> Flask:
     root = Path(__file__).resolve().parents[2]
     app = Flask("app", root_path=str(root))
     return setup_app(
-        app, initialize_sqlite=initialize_sqlite, initialize_limiter=initialize_limiter
+        app,
+        initialize_sqlite=initialize_sqlite,
+        initialize_limiter=initialize_limiter,
+        config=config,
     )
 
 
-def setup_app(app, *, initialize_sqlite=True, initialize_limiter=True):
+def setup_app(
+    app: Flask,
+    *,
+    initialize_sqlite: bool = True,
+    initialize_limiter: bool = True,
+    config: EnvConfig | None = None,
+) -> Flask:
     if initialize_sqlite:
         init_db()
-    set_app_properties(app)
+    set_app_properties(app, config if config is not None else getConfig())
     init_cache(app)
     # Rate limiter must be setup before views are registered
     if initialize_limiter:

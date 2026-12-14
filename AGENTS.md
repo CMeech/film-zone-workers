@@ -21,6 +21,7 @@ Record task-specific implementation notes, one-off instructions, rationale, and 
 
 ## Application conventions
 
+- Before committing, add type hints to new or changed Python function arguments, give helpers descriptive names, name non-obvious conditions and numeric constants, and briefly explain why tricky library calls or workarounds are needed.
 - The app factory is `app.create_app()`, with initialization coordinated by `libs/init/init_app.py`.
 - Add a feature under `features/<feature>/`, normally separating its blueprint (`*_view.py`), repository (`*_repository.py`), and plain model object.
 - Register new blueprints in `features/register_views.py` and use a feature URL prefix.

@@ -8,6 +8,8 @@ from flask import Flask
 
 from config.env_config import DEVELOPMENT_SECRET_KEY
 
+PRIVATE_CACHE_CONTROL = "private, no-store"
+
 
 def request(method, path, *, cookie="", csrf=None):
     headers = {"Cookie": cookie}
@@ -22,11 +24,14 @@ def request(method, path, *, cookie="", csrf=None):
         connection.close()
 
 
-def fixture_cookie(role, team, active_team):
+def fixture_session_serializer():
     app = Flask(__name__)
     app.secret_key = DEVELOPMENT_SECRET_KEY
-    serializer = app.session_interface.get_signing_serializer(app)
-    signed = serializer.dumps({"auth_token": f"local-fixture-{role}-{team}"})
+    return app.session_interface.get_signing_serializer(app)
+
+
+def fixture_cookie(role, team, active_team):
+    signed = fixture_session_serializer().dumps({"auth_token": f"local-fixture-{role}-{team}"})
     return f"session={signed}; activeTeamId={active_team}"
 
 
@@ -34,8 +39,11 @@ def test_anonymous_redirects_to_real_login_template():
     status, headers, _ = request("GET", "/_spike/team")
     assert status == 302
     assert headers["Location"] == "/auth/login/access"
-    status, _, body = request("GET", headers["Location"])
+    assert headers["Cache-Control"] == PRIVATE_CACHE_CONTROL
+    assert "Set-Cookie" not in headers
+    status, headers, body = request("GET", headers["Location"])
     assert status == 200
+    assert headers["Cache-Control"] == PRIVATE_CACHE_CONTROL
     assert 'name="csrf_token"' in body
 
 
@@ -58,6 +66,7 @@ def test_concurrent_ssr_uses_request_local_context_and_team_scoped_bindings():
             "GET", "/_spike/team", cookie=fixture_cookie("coach", team, team)
         )
         assert status == 200, body
+        assert headers["Cache-Control"] == PRIVATE_CACHE_CONTROL
         assert f"local-fixture-coach-{team}" in body
         assert f"local-fixture-coach-{3 - team}" not in body
         assert ("Spike Team One" if team == 1 else "Spike Team Two") in body
@@ -65,11 +74,35 @@ def test_concurrent_ssr_uses_request_local_context_and_team_scoped_bindings():
         assert f'<p id="spike-resource">{"Found" if team == 1 else "Missing"}</p>' in body
         nonce = re.search(r"nonce-([^']+)", headers["Content-Security-Policy"]).group(1)
         assert f'nonce="{nonce}"' in body
-        return nonce
+        csrf = re.search(r'<meta name="csrf-token" content="([^"]+)">', body).group(1)
+        cookie_value = headers["Set-Cookie"].split(";", 1)[0].removeprefix("session=")
+        issued_session = fixture_session_serializer().loads(cookie_value)
+        assert issued_session["auth_token"] == f"local-fixture-coach-{team}"
+        return nonce, csrf
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        nonces = list(pool.map(fetch, [1, 2, 1, 2]))
+        nonces, csrf_tokens = zip(*pool.map(fetch, [1, 2, 1, 2]))
     assert len(set(nonces)) == len(nonces)
+    assert len(set(csrf_tokens)) == len(csrf_tokens)
+
+
+def test_same_api_url_preserves_each_callers_team():
+    for team in (1, 2, None, 1, 2, None):
+        cookie = fixture_cookie("coach", team, team) if team else ""
+        status, headers, body = request("GET", "/games/list/json", cookie=cookie)
+        assert headers["Cache-Control"] == PRIVATE_CACHE_CONTROL
+        assert "Set-Cookie" not in headers
+        if team is None:
+            assert status == 302
+            assert headers["Location"] == "/auth/login/access"
+        else:
+            assert status == 200, body
+            games = json.loads(body)
+            assert all(game["team_id"] == team for game in games)
+            if team == 1:
+                assert any(game["id"] == -513 for game in games)
+            else:
+                assert all(game["id"] != -513 for game in games)
 
 
 def coach_session(team):
@@ -147,6 +180,9 @@ def test_assets_and_non_spike_routes():
     assert headers["Content-Type"].startswith("text/css")
     assert headers["X-Content-Type-Options"] == "nosniff"
     assert headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+    cache_control = headers.get("Cache-Control", "").lower()
+    assert "private" not in cache_control and "no-store" not in cache_control
+    assert headers["ETag"]
     assert body
     status, headers, body = request("HEAD", "/static/css/tailwind.css")
     assert (status, body) == (200, "")
@@ -224,15 +260,24 @@ def test_private_resource_lifecycle(name, size):
     rid = re.search(re.escape(name) + r'.*?data-resource-id="(\d+)"', listing, re.S)[1]
     view = f"/resources/view/{rid}"
     delete = f"/resources/delete/{rid}"
-    assert call("GET", view, session=other)[0] == 403
     assert call("DELETE", delete, session=other, token=other_csrf)[0] == 403
     assert call("DELETE", delete, token="")[0] == 400
-    status, headers, content = call("GET", view)
-    assert status == 200 and hashlib.sha256(content).digest() == expected
-    assert name in headers["Content-Disposition"]
-    assert headers["Content-Disposition"].startswith("inline" if name.endswith(".pdf") else "attachment")
+    for _ in range(2):
+        status, headers, content = call("GET", view)
+        assert status == 200 and hashlib.sha256(content).digest() == expected
+        assert headers["Cache-Control"] == PRIVATE_CACHE_CONTROL
+        assert name in headers["Content-Disposition"]
+        assert headers["Content-Disposition"].startswith("inline" if name.endswith(".pdf") else "attachment")
+        status, headers, denied = call("GET", view, session=other)
+        assert status == 403 and denied != payload
+        assert headers["Cache-Control"] == PRIVATE_CACHE_CONTROL
+        status, headers, denied = call("GET", view, session="", token="")
+        assert status == 302 and denied != payload
+        assert headers["Location"] == "/auth/login/access"
+        assert headers["Cache-Control"] == PRIVATE_CACHE_CONTROL
     status, headers, content = call("GET", view, Range="bytes=100-199")
     assert (status, headers["Content-Range"], content) == (206, f"bytes 100-199/{size}", payload[100:200])
+    assert headers["Cache-Control"] == PRIVATE_CACHE_CONTROL
     if name.endswith(".pptx"):
         assert upload(name, data=b"x", **{"Content-Length": str(32 * 1024**2 + 1)})[0] == 413
         for role, active_team in [("player", 1), ("coach", 2)]:

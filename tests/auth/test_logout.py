@@ -17,6 +17,7 @@ def test_logout_removes_session_token_cached_profile_and_active_team_cookie(clie
 
     assert response.status_code == 302
     assert response.headers["Location"] == "/"
+    assert response.headers["Cache-Control"] == "private, no-store"
     with client.session_transaction() as session:
         assert "auth_token" not in session
     assert get_value(token) is None

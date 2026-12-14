@@ -2,7 +2,7 @@ from libs.logging.logging import logger
 from flask_cors import CORS
 from flask_wtf import CSRFProtect
 import secrets
-from flask import Flask, Response, g
+from flask import Flask, Response, g, session
 
 # I don't think we need to whitelist the domain since the HTML
 # is served from the same domain
@@ -59,6 +59,18 @@ def apply_security_headers(app: Flask) -> None:
         response.headers['Permissions-Policy'] = (
             "geolocation=(), microphone=(), camera=(), fullscreen=(self)"
         )
+
+        # Flask writes its session cookie after after_request hooks. Account for
+        # session changes (including deletion) and permanent-session refreshes.
+        if (
+            response.mimetype == "text/html"
+            or g.get("user_profile") is not None
+            or "Set-Cookie" in response.headers
+            or session.accessed
+            or session.modified
+            or (session and app.session_interface.should_set_cookie(app, session))
+        ):
+            response.headers["Cache-Control"] = "private, no-store"
 
         return response
     

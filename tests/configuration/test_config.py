@@ -1,3 +1,5 @@
+from http.cookies import SimpleCookie
+
 import pytest
 
 from config.config import getConfig
@@ -5,6 +7,7 @@ from config.dev_config import DevConfig
 from config.env_config import DEVELOPMENT_SECRET_KEY, ConfigError, get_bool, get_int
 from config.production_config import ProductionConfig
 from config.testing_config import TestConfig as ApplicationTestConfig
+from libs.init.init_app import create_app
 
 
 @pytest.mark.parametrize("value", ["true", "TRUE", "1", "yes", "on"])
@@ -29,6 +32,31 @@ def test_get_int_parses_integer():
 def test_get_int_rejects_invalid_value():
     with pytest.raises(ConfigError, match="SETTING must be an integer"):
         get_int("SETTING", environ={"SETTING": "many"})
+
+
+@pytest.mark.parametrize("secure", [True, False])
+def test_app_uses_explicit_startup_cookie_config(secure: bool):
+    config = getConfig(
+        {
+            "SESSION_COOKIE_SECURE": str(secure),
+            "SESSION_COOKIE_SAMESITE": "Lax",
+            "SESSION_COOKIE_DOMAIN": "filmzone.example",
+            "SESSION_COOKIE_NAME": "filmzone-session",
+        }
+    )
+    app = create_app(initialize_sqlite=False, initialize_limiter=False, config=config)
+
+    response = app.test_client().get(
+        "/auth/login/access", base_url="https://filmzone.example"
+    )
+
+    assert response.status_code == 200
+    session_cookie = SimpleCookie(response.headers["Set-Cookie"])["filmzone-session"]
+    assert session_cookie["domain"] == "filmzone.example"
+    assert session_cookie["samesite"] == "Lax"
+    assert session_cookie["httponly"]
+    assert bool(session_cookie["secure"]) is secure
+    assert ("Strict-Transport-Security" in response.headers) is secure
 
 
 def test_configuration_values_have_expected_types():

@@ -1,9 +1,8 @@
-from config.config import getConfig
 from libs.logging.logging import logger
 from flask_cors import CORS
 from flask_wtf import CSRFProtect
 import secrets
-from flask import g
+from flask import Flask, Response, g
 
 # I don't think we need to whitelist the domain since the HTML
 # is served from the same domain
@@ -11,21 +10,21 @@ from flask import g
 # If we had a separate front-end, we would white-list it here
 ALLOWED_ORIGINS = {}
 
-def apply_security_headers(app):
-    config = getConfig()
-    csrf = CSRFProtect(app)
+CONTENT_TYPE_OPTIONS = 'nosniff'
+REFERRER_POLICY = 'strict-origin-when-cross-origin'
 
-    CORS(app, origins=ALLOWED_ORIGINS, methods=['GET', 'POST', 'PATCH', 'DELETE'], supports_credentials=False)
-    # the following allows for more controlled CORS for specific API endpoints
-    #CORS(app, resources={r"/api/*": {"origins": "https://{config.SESSION_COOKIE_DOMAIN}.com", "http://{config.SESSION_COOKIE_DOMAIN}.com"}})
-
+def apply_security_headers(app: Flask) -> None:
+    # Set the nonce before CSRF validation, which can return a 400.
     @app.before_request
-    def generate_nonce():
+    def generate_nonce() -> None:
         # g is a special context object that is unique for each request
         g.csp_nonce = secrets.token_urlsafe(16)  # Unique nonce per request
 
+    CSRFProtect(app)
+    CORS(app, origins=ALLOWED_ORIGINS, methods=['GET', 'POST', 'PATCH', 'DELETE'], supports_credentials=False)
+
     @app.after_request
-    def set_security_headers(response):
+    def set_security_headers(response: Response) -> Response:
         # 1. Content Security Policy (CSP)
         nonce = getattr(g, 'csp_nonce', '')
         
@@ -45,16 +44,16 @@ def apply_security_headers(app):
         response.headers['X-XSS-Protection'] = '1; mode=block'
 
         # 4. MIME-type sniffing protection
-        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['X-Content-Type-Options'] = CONTENT_TYPE_OPTIONS
 
         # 5. Strict Transport Security (HSTS)
         # Enable only if serving entirely over HTTPS
         # Possible make a new flag for ENABLE_SSL
-        if getConfig().SESSION_COOKIE_SECURE:
+        if app.config['SESSION_COOKIE_SECURE']:
             response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
 
         # 6. Referrer policy
-        response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+        response.headers['Referrer-Policy'] = REFERRER_POLICY
 
         # 7. Permissions policy (formerly Feature Policy)
         response.headers['Permissions-Policy'] = (

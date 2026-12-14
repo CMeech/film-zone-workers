@@ -83,8 +83,12 @@ def coach_session(team):
 
 def test_batch_commit_and_rollback_require_csrf():
     cookie, csrf = coach_session(1)
-    status, _, _ = request("POST", "/_spike/batch", cookie=cookie)
+    status, headers, _ = request("POST", "/_spike/batch", cookie=cookie)
     assert status == 400
+    assert re.search(r"'nonce-[^']+'", headers["Content-Security-Policy"])
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["X-Frame-Options"] == "SAMEORIGIN"
+    assert headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
     status, _, body = request("POST", "/_spike/batch", cookie=cookie, csrf=csrf)
     assert status == 200, body
     result = json.loads(body)
@@ -137,12 +141,18 @@ def test_assets_and_non_spike_routes():
     status, headers, body = request("GET", "/static/css/tailwind.css")
     assert status == 200
     assert headers["Content-Type"].startswith("text/css")
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
     assert body
-    status, _, body = request("HEAD", "/static/css/tailwind.css")
+    status, headers, body = request("HEAD", "/static/css/tailwind.css")
     assert (status, body) == (200, "")
+    assert headers["X-Content-Type-Options"] == "nosniff"
     status, _, body = request("GET", "/actuator/health")
     assert (status, body) == (200, "OK")
-    assert request("GET", "/games/list")[0] == 404
+    status, headers, _ = request("GET", "/games/list")
+    assert status == 404
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
 
 
 def test_team_query_plans_and_rows_read():

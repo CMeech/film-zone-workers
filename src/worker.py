@@ -1,3 +1,4 @@
+import re
 from urllib.parse import urlsplit
 from uuid import uuid4
 from datetime import datetime
@@ -24,7 +25,7 @@ from libs.auth.team_required import team_required
 from libs.cache.cache import cache
 from libs.context.user_context import get_active_team_id, get_user_profile
 from libs.init.init_app import create_app
-from query_audit import measure_file_insert_writes, measure_team_queries
+from query_audit import measure_file_delete, measure_file_insert_writes, measure_team_queries
 
 # this is a test file for seeing if the rest of our
 # middleware code is compatible with Cloudflare workers.
@@ -84,6 +85,7 @@ def batch_probe():
         return {
             "batch_success": [statement.success for statement in result],
             "batch_writes": result[0].meta.rows_written,
+            "file_delete": measure_file_delete(db, run_sync, get_active_team_id(), token),
             "file_insert_writes": measure_file_insert_writes(
                 db, run_sync, get_active_team_id(), token
             ),
@@ -149,11 +151,16 @@ class Default(WorkerEntrypoint):
             ("GET", "/announcements/team"),
             ("GET", "/events/calendar/range"),
             ("GET", "/games/list/json"),
+            ("GET", "/resources/list"),
             ("GET", "/resources/list/partial"),
+            ("POST", "/resources/create"),
             ("POST", "/_spike/batch"),
             ("POST", "/_spike/repositories"),
             ("GET", "/actuator/health"),
             ("GET", "/auth/login/access"),
-        }:
+        } and not (
+            (request.method in {"GET", "HEAD"} and re.fullmatch(r"/resources/view/[0-9]+", url.path))
+            or (request.method == "DELETE" and re.fullmatch(r"/resources/delete/[0-9]+", url.path))
+        ):
             return Response("Not Found", status=404)
         return await wsgi.fetch(app, request, self.env)

@@ -1,3 +1,4 @@
+# Cloudflare Workers reads this file to set response headers for static assets.
 /static/*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin

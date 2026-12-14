@@ -21,6 +21,8 @@ limiter.limit("100/minute")(resource_bp)
 APP_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 UPLOAD_FOLDER = os.path.join(APP_ROOT, 'resources')
 ALLOWED_EXTENSIONS = {'pdf', 'pptx'}
+FIRST_PRINTABLE_ASCII = ord(" ")
+ASCII_DELETE = 0x7F
 
 # Add this function to get the correct MIME type
 def get_mime_type(filename):
@@ -75,7 +77,12 @@ def create_resource():
 
             if "workers.env" in request.environ:
                 display_name = file.filename.replace("\\", "/").rsplit("/", 1)[-1]
-                if any(ord(char) < 32 or ord(char) == 127 for char in display_name):
+                # The display name is reused in the Content-Disposition header.
+                has_ascii_control_character = any(
+                    ord(character) < FIRST_PRINTABLE_ASCII or ord(character) == ASCII_DELETE
+                    for character in display_name
+                )
+                if has_ascii_control_character:
                     return {"error": "Invalid filename"}, 400
                 worker_storage.upload(file.stream, display_name, team_id)
                 return {"message": "Resource uploaded successfully"}, 200

@@ -36,6 +36,20 @@ try {
     assert.equal((await announcements).status(), 200);
     await page.locator("#announcements-page h3").first().waitFor();
     assert.equal(await page.locator("#announcements-page h3").first().innerText(), "Spike Coach");
+    await page.goto(origin + "/resources/list");
+    const name = `Browser fixture ${viewport.width}.pdf`;
+    await page.locator("#file").setInputFiles({
+      name, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7\nBrowser fixture"),
+    });
+    await page.getByRole("button", { name: "Upload Resource" }).click();
+    const row = page.locator("#resources-content > div").filter({ hasText: name });
+    await row.waitFor();
+    const id = await row.locator("[data-action=view]").getAttribute("data-resource-id");
+    const file = await context.request.get(origin + "/resources/view/" + id);
+    assert.equal(await file.text(), "%PDF-1.7\nBrowser fixture");
+    page.once("dialog", dialog => dialog.accept());
+    await row.locator("[data-action=delete]").click();
+    await row.waitFor({ state: "detached" });
     assert.deepEqual(errors, []);
     console.log(`Authenticated SSR passed at ${viewport.width}x${viewport.height}`);
     await context.close();

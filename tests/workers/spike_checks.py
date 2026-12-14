@@ -95,8 +95,12 @@ def test_batch_commit_and_rollback_require_csrf():
     assert result["batch_success"] == [True, True]
     assert result["batch_writes"] >= 1
     assert result["remaining"] == 0
+    deletion = result["file_delete"]
+    assert deletion["rows_written"] >= 1 and "INTEGER PRIMARY KEY" in deletion["plan"][0]
+    print(f"File deletion: {deletion}")
     writes = result["file_insert_writes"]
     assert writes["indexed"] > writes["scan"] >= 1
+    assert writes["indexed_cleanup"] >= 1
     print(f"File insert rows_written: {writes}")
 
 
@@ -185,3 +189,71 @@ def test_game_list_hides_event_date_for_legacy_cross_team_link():
     assert all(game["team_id"] == 1 for game in games)
     legacy_game = next(game for game in games if game["id"] == -513)
     assert legacy_game["event_date"] is None
+
+
+@pytest.mark.parametrize("name,size", [("Gate PDF.pdf", 32 * 1024**2 - 4096), ("Deck.pptx", 4096)])
+def test_private_resource_lifecycle(name, size):
+    import hashlib
+
+    cookie, csrf = coach_session(1)
+    other, other_csrf = coach_session(2)
+    payload = bytes(size)
+    expected = hashlib.sha256(payload).digest()
+
+    def call(method, path, session=cookie, token=csrf, body=None, **headers):
+        connection = HTTPConnection("localhost", 8787, timeout=240)
+        try:
+            connection.request(method, path, body, {
+                "Cookie": session, "X-CSRFToken": token, **headers,
+            })
+            response = connection.getresponse()
+            return response.status, response.headers, response.read()
+        finally:
+            connection.close()
+
+    def upload(filename, **kwargs):
+        part = (f'--gate\r\nContent-Disposition: form-data; name="file"; filename="{filename}"'
+                '\r\nContent-Type: application/octet-stream\r\n\r\n').encode()
+        return call("POST", "/resources/create", body=part + kwargs.pop("data", payload) + b"\r\n--gate--\r\n",
+                    **{"Content-Type": "multipart/form-data; boundary=gate"}, **kwargs)
+
+    assert upload("invalid.txt", data=b"x")[0] == 400
+    assert upload(name, token="", data=b"x")[0] == 400
+    assert upload(name)[0] == 200
+    listing = call("GET", "/resources/list/partial")[2].decode()
+    rid = re.search(re.escape(name) + r'.*?data-resource-id="(\d+)"', listing, re.S)[1]
+    view = f"/resources/view/{rid}"
+    delete = f"/resources/delete/{rid}"
+    assert call("GET", view, session=other)[0] == 403
+    assert call("DELETE", delete, session=other, token=other_csrf)[0] == 403
+    assert call("DELETE", delete, token="")[0] == 400
+    status, headers, content = call("GET", view)
+    assert status == 200 and hashlib.sha256(content).digest() == expected
+    assert name in headers["Content-Disposition"]
+    assert headers["Content-Disposition"].startswith("inline" if name.endswith(".pdf") else "attachment")
+    status, headers, content = call("GET", view, Range="bytes=100-199")
+    assert (status, headers["Content-Range"], content) == (206, f"bytes 100-199/{size}", payload[100:200])
+    if name.endswith(".pptx"):
+        assert upload(name, data=b"x", **{"Content-Length": str(32 * 1024**2 + 1)})[0] == 413
+        for role, active_team in [("player", 1), ("coach", 2)]:
+            initial = fixture_cookie(role, 1, active_team)
+            status, response_headers, page = request("GET", "/auth/login/access", cookie=initial)
+            assert status == 200
+            token = re.search(r'name="csrf_token"\s+value="([^"]+)"', page)[1]
+            session = response_headers["Set-Cookie"].split(";", 1)[0] + f"; activeTeamId={active_team}"
+            denied = upload("denied.pdf", data=b"x", session=session, token=token)
+            assert b"You are not authorized" in denied[2]
+        # A valid CSRF/session pair without an authenticated profile.
+        status, response_headers, page = request("GET", "/auth/login/access")
+        token = re.search(r'name="csrf_token"\s+value="([^"]+)"', page)[1]
+        anon = response_headers["Set-Cookie"].split(";", 1)[0]
+        assert upload("denied.pdf", data=b"x", session=anon, token=token)[0] == 302
+        assert upload(name, data=b"second object")[0] == 200
+        listing = call("GET", "/resources/list/partial")[2].decode()
+        ids = re.findall(re.escape(name) + r'.*?data-resource-id="(\d+)"', listing, re.S)
+        second, = set(ids) - {rid}
+        assert call("GET", f"/resources/view/{second}")[2] == b"second object"
+        assert call("DELETE", f"/resources/delete/{second}")[0] == 200
+        assert call("GET", view)[2] == payload
+    assert call("DELETE", delete)[0] == 200
+    assert call("GET", view)[0] == 404

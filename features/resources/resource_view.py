@@ -4,6 +4,8 @@ from flask import Blueprint, render_template, request, send_file, abort
 from werkzeug.utils import secure_filename
 
 from features.resources import resource_repository
+from features.resources import worker_storage
+from werkzeug.exceptions import HTTPException
 from features.users.role import Role
 from libs.auth.pre_authorize import pre_authorize
 from libs.auth.require_auth import require_auth
@@ -19,6 +21,8 @@ limiter.limit("100/minute")(resource_bp)
 APP_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 UPLOAD_FOLDER = os.path.join(APP_ROOT, 'resources')
 ALLOWED_EXTENSIONS = {'pdf', 'pptx'}
+FIRST_PRINTABLE_ASCII = ord(" ")
+ASCII_DELETE = 0x7F
 
 # Add this function to get the correct MIME type
 def get_mime_type(filename):
@@ -58,7 +62,6 @@ def list_resources_partial():
 @team_required
 def create_resource():
     logger.debug(f"Request Content-Length: {request.content_length}")
-    logger.debug(f"Request Headers: {dict(request.headers)}")
 
     if 'file' not in request.files:
         return {"error": "No file part"}, 400
@@ -71,6 +74,18 @@ def create_resource():
         try:
             filename = secure_filename(file.filename)
             team_id = get_active_team_id()
+
+            if "workers.env" in request.environ:
+                display_name = file.filename.replace("\\", "/").rsplit("/", 1)[-1]
+                # The display name is reused in the Content-Disposition header.
+                has_ascii_control_character = any(
+                    ord(character) < FIRST_PRINTABLE_ASCII or ord(character) == ASCII_DELETE
+                    for character in display_name
+                )
+                if has_ascii_control_character:
+                    return {"error": "Invalid filename"}, 400
+                worker_storage.upload(file.stream, display_name, team_id)
+                return {"message": "Resource uploaded successfully"}, 200
 
             # Create team folder if it doesn't exist
             team_folder = os.path.join(UPLOAD_FOLDER, str(team_id))
@@ -101,6 +116,8 @@ def create_resource():
 def view_resource(resource_id):
     try:
         resource = resource_repository.get_resource_by_id(resource_id)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to retrieve resource: {e}")
         abort(500)
@@ -115,11 +132,15 @@ def view_resource(resource_id):
 
     try:
         mime_type = get_mime_type(resource.filename)
+        if "workers.env" in request.environ:
+            return worker_storage.view(resource, mime_type)
         return send_file(
             resource.file_path,
             mimetype=mime_type,
             as_attachment=mime_type != 'application/pdf'  # Download PPTX files instead of viewing them
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to retrieve resource: {e}")
         abort(500)
@@ -138,6 +159,10 @@ def delete_resource(resource_id):
         team_id = get_active_team_id()
         if resource.team_id != team_id:
             return {"error": "Unauthorized"}, 403
+
+        if "workers.env" in request.environ:
+            worker_storage.delete(resource)
+            return {"message": "Resource deleted successfully"}, 200
 
         # Delete file from filesystem
         if os.path.exists(resource.file_path):

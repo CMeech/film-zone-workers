@@ -40,3 +40,16 @@ def delete_resource(resource_id: int) -> bool:
             """
     execute_modifying_query(query, (resource_id,))
     return True
+
+
+def discard_upload(team_id: int, key: str) -> None:
+    execute_modifying_query(
+        "DELETE FROM Files WHERE team_id = ? AND file_path = ?", (team_id, key)
+    )
+
+
+def delete_private_resource(resource: Resource) -> None:
+    execute_modifying_query(
+        "DELETE FROM Files WHERE id = ? AND team_id = ? AND file_path = ?",
+        (resource.id, resource.team_id, resource.file_path),
+    )

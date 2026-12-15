@@ -1,12 +1,15 @@
 from os import environ
 from datetime import datetime
+from http import HTTPStatus
+from ipaddress import ip_address
 import re
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from flask import render_template, request
+from js import Object
 from pyodide.ffi import JsException, run_sync
-from workers import Response, WorkerEntrypoint, env, wsgi
+from workers import Request, Response, WorkerEntrypoint, env, wsgi
 
 from config.config import getConfig
 from features.announcements.announcements_repository import (
@@ -40,6 +43,8 @@ SESSION_COOKIE_BINDINGS = (
     "SESSION_COOKIE_DOMAIN",
     "SESSION_COOKIE_NAME",
 )
+
+SIGN_IN_PATHS = {"/auth/login/access", "/auth/login/user"}
 
 # Wrangler exposes these values as bindings. Pass a copy of the settings to
 # Flask at startup without altering the process environment or other bindings.
@@ -196,4 +201,34 @@ class Default(WorkerEntrypoint):
             or (request.method == "DELETE" and re.fullmatch(r"/resources/delete/[0-9]+", url.path))
         ):
             return worker_not_found()
+        return await self.fetch_flask(request, url.path)
+
+    async def fetch_flask(self, request: Request, path: str) -> Response:
+        if request.method == "POST" and path in SIGN_IN_PATHS:
+            status = await self.sign_in_rejection(request.headers.get("CF-Connecting-IP"))
+            if status is not None:
+                return Response(
+                    status.phrase,
+                    status=int(status),
+                    headers={
+                        "Cache-Control": "no-store",
+                        "X-Content-Type-Options": CONTENT_TYPE_OPTIONS,
+                        "Referrer-Policy": REFERRER_POLICY,
+                    },
+                )
         return await wsgi.fetch(app, request, self.env)
+
+    async def sign_in_rejection(self, client_ip: str | None) -> HTTPStatus | None:
+        if not isinstance(client_ip, str) or "%" in client_ip:
+            return HTTPStatus.SERVICE_UNAVAILABLE
+        try:
+            key = str(ip_address(client_ip))
+            decision = await self.env.SIGN_IN_RATE_LIMITER.limit(Object.new(key=key))
+            if decision.success is True:
+                return None
+            if decision.success is False:
+                return HTTPStatus.TOO_MANY_REQUESTS
+        except Exception:
+            # Binding errors can contain request data.
+            return HTTPStatus.SERVICE_UNAVAILABLE
+        return HTTPStatus.SERVICE_UNAVAILABLE

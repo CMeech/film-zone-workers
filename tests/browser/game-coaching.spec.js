@@ -16,11 +16,15 @@ test('coach rotations, stats, scores and totals persist', async ({ page }, testI
   await page.locator('li').filter({ hasText: 'Falcons Varsity' }).getByRole('button', { name: 'Select' }).click();
   await expect(page).toHaveURL(/\/dashboard/);
   await page.goto('/games/list');
-  await page.locator('#opponent_name').fill(`Coaching ${testInfo.project.name}`);
+  const opponent = `Coaching ${testInfo.project.name}`;
+  await page.locator('#opponent_name').fill(opponent);
   const created = page.waitForResponse(r => r.url().endsWith('/games/create') && r.request().method() === 'POST');
   await page.getByRole('button', { name: 'Create Game', exact: true }).click();
-  const game = await (await created).json();
-  await page.goto(`/games/view/${game.id}`);
+  expect((await created).status()).toBe(201);
+  const gameCard = page.locator('#games-list > div').filter({ hasText: opponent });
+  await gameCard.getByRole('heading').click();
+  await expect(page).toHaveURL(/\/games\/view\/\d+$/);
+  const gameId = new URL(page.url()).pathname.split('/').at(-1);
   const controls = page.locator('section').filter({ hasText: 'Interactive Match Controls' });
   const stats = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Statistics', exact: true }) });
   await controls.getByRole('button', { name: 'Edit Rotations', exact: true }).click();
@@ -29,7 +33,7 @@ test('coach rotations, stats, scores and totals persist', async ({ page }, testI
   for (let i = 0; i < 12; i++) await inputs.nth(i).fill(String(i + 1));
   expect(errors).toEqual([]);
   async function save(action) {
-    const response = page.waitForResponse(r => r.url().endsWith(`/games/update/game_data/${game.id}`));
+    const response = page.waitForResponse(r => r.url().endsWith(`/games/update/game_data/${gameId}`));
     await action();
     expect((await response).ok()).toBeTruthy();
   }
@@ -67,7 +71,7 @@ test('coach rotations, stats, scores and totals persist', async ({ page }, testI
   await stats.getByRole('button', { name: 'Set 2', exact: true }).click();
   await save(() => selectStat('My Team', 3, 'Aces'));
   await page.reload();
-  const persisted = await (await page.request.get(`/games/${game.id}`)).json();
+  const persisted = await (await page.request.get(`/games/${gameId}`)).json();
   const sets = persisted.game_data.sets;
   expect(sets[0].team.starting_rotation).toEqual([1, 2, 3, 4, 5, 6]);
   expect(sets[0].opponent.starting_rotation).toEqual([7, 8, 9, 10, 11, 12]);
@@ -85,10 +89,10 @@ test('coach rotations, stats, scores and totals persist', async ({ page }, testI
   expect(errors).toEqual([]);
   await page.goto('/games/list');
   page.once('dialog', dialog => dialog.accept());
-  const deleted = page.waitForResponse(r => r.url().endsWith(`/games/delete/${game.id}`));
-  await page.locator('#games-list > div').filter({ hasText: `Coaching ${testInfo.project.name}` }).getByRole('button', { name: 'Delete' }).click();
+  const deleted = page.waitForResponse(r => r.url().endsWith(`/games/delete/${gameId}`));
+  await gameCard.getByRole('button', { name: 'Delete' }).click();
   expect((await deleted).ok()).toBeTruthy();
-  await expect(page.locator('#games-list')).not.toContainText(`Coaching ${testInfo.project.name}`);
+  await expect(page.locator('#games-list')).not.toContainText(opponent);
   expect(errors).toEqual([]);
 });
 

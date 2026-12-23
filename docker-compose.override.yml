@@ -10,6 +10,7 @@ services:
       - FILMZONE_ENV=development
       - FLASK_ENV=development
       - FLASK_SECRET_KEY=development-only-secret
+      - HMAC_SECRET_KEY=development-credentials-only
       - ADMIN_USERNAME=cmeeches-admin
       - ADMIN_PASSWORD=secret123
       - ADMIN_DISPLAY_NAME=Cassius Meeches

@@ -3,7 +3,7 @@ from pathlib import Path
 from flask import Flask
 
 from config.config import getConfig
-from config.env_config import EnvConfig
+from config.env_config import ConfigError, EnvConfig
 
 from libs.cache.cache import init_cache
 from features.db.db import init_db
@@ -14,6 +14,11 @@ from libs.template.init_template_filters import init_template_filters
 
 
 def set_app_properties(app: Flask, config: EnvConfig) -> None:
+    if not config.HMAC_SECRET_KEY or not config.HMAC_SECRET_KEY.strip():
+        raise ConfigError("HMAC_SECRET_KEY is required")
+    if config.HMAC_SECRET_KEY == config.FLASK_SECRET_KEY:
+        raise ConfigError("HMAC_SECRET_KEY must differ from FLASK_SECRET_KEY")
+    app.config['HMAC_SECRET_KEY'] = config.HMAC_SECRET_KEY.encode("utf-8")
     app.config['SECRET_KEY'] = config.FLASK_SECRET_KEY
     app.config['SESSION_COOKIE_SECURE'] = config.SESSION_COOKIE_SECURE
     app.config['SESSION_COOKIE_NAME'] = config.SESSION_COOKIE_NAME
@@ -49,9 +54,9 @@ def setup_app(
     initialize_limiter: bool = True,
     config: EnvConfig | None = None,
 ) -> Flask:
+    set_app_properties(app, config if config is not None else getConfig())
     if initialize_sqlite:
         init_db()
-    set_app_properties(app, config if config is not None else getConfig())
     init_cache(app)
     # Rate limiter must be setup before views are registered
     if initialize_limiter:

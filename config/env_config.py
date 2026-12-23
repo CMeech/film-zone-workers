@@ -69,6 +69,7 @@ class EnvConfig:
         self.FLASK_SECRET_KEY = get_string(
             "FLASK_SECRET_KEY", DEVELOPMENT_SECRET_KEY, self._environ
         )
+        self.HMAC_SECRET_KEY = get_string("HMAC_SECRET_KEY", environ=self._environ)
         self.LOG_LEVEL = get_string("LOG_LEVEL", "INFO", self._environ).upper()
         self.MAX_BODY_SIZE = get_int("MAX_BODY_SIZE", 32 * 1024 * 1024, self._environ)
         self.MAX_CONTENT_LENGTH = get_int(

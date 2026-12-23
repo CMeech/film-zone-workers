@@ -64,8 +64,8 @@ The checked-in production container runs `gunicorn -b 0.0.0.0:5000 app:app`, who
 
 There are two login modes:
 
-1. Coach/admin login hashes a username/password input and verifies it against `Users`.
-2. Player login hashes an access code and verifies a user record created for that code.
+1. Coach/admin login looks up the username and compares the password's HMAC-SHA-256 digest with the stored digest.
+2. Player login uses the access code's HMAC-SHA-256 digest to look up the player account through a partial unique index.
 
 A successful login builds a `Profile` containing the user, authorized team IDs, opaque token, and display metadata. That profile is cached for two hours. The token is stored as `session['auth_token']` in Flask's signed cookie session. The first associated team is also written to the HTTP-only `activeTeamId` cookie.
 
@@ -122,9 +122,9 @@ These are observations, not changes made by this survey. Prioritize them through
    startup, and is documented for multi-process deployments. Development
    continues to use process-local `SimpleCache`.
 4. **Configuration typing (resolved by FZ-001).** Boolean and integer settings are parsed explicitly, and production requires a non-default Flask secret.
-5. **Credential hashing (resolved by FZ-002).** New and reset credentials use
-   salted password hashes, legacy SHA-256 credentials upgrade after successful
-   authentication, and opaque tokens use a separate generator.
+5. **Credential storage.** All credentials use a dedicated HMAC key. If the
+   database and key are both exposed, human-chosen credentials can be guessed
+   quickly offline. Opaque session tokens use a separate generator.
 6. **Authorization consistency.** Team membership is checked by decorators, but record ownership checks vary by feature/repository. Centralized team-scoped repository queries would make cross-team access harder to introduce.
 7. **Token lifecycle (partially resolved by FZ-004).** Logout deletes the
    cached token and clears the browser state. Role, team, and password changes

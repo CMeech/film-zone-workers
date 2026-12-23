@@ -5,9 +5,11 @@ services:
       dockerfile: Dockerfile
     environment:
       RUN_TESTS: "True"
+      PYTHONPATH: /app
       DB_FILE: /app/stats-data/stats-playwright.db
       DATABASE_URL: sqlite:/app/stats-data/stats-playwright.db
       FLASK_SECRET_KEY: browser-tests-only
+      HMAC_SECRET_KEY: browser-credentials-only
       SESSION_COOKIE_DOMAIN: app-browser
       CACHE_TYPE: SimpleCache
     entrypoint:

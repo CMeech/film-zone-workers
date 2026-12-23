@@ -9,6 +9,7 @@ services:
     environment:
       - PYTHONPATH=/app
       - RUN_TESTS=True
+      - HMAC_SECRET_KEY=pytest-credentials-only
     volumes:
       - .:/app
       - sqlite-test-data:/app/stats-data

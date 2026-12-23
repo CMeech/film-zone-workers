@@ -39,6 +39,7 @@ def test_app_uses_explicit_startup_cookie_config(secure: bool):
     config = getConfig(
         {
             "SESSION_COOKIE_SECURE": str(secure),
+            "HMAC_SECRET_KEY": "cookie-test-credentials",
             "SESSION_COOKIE_SAMESITE": "Lax",
             "SESSION_COOKIE_DOMAIN": "filmzone.example",
             "SESSION_COOKIE_NAME": "filmzone-session",

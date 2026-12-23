@@ -1,9 +1,13 @@
 """Reset and seed the disposable Playwright database and resource directory."""
 
-import hashlib
 import os
 import sqlite3
 from pathlib import Path
+from flask import Flask
+
+from config.config import getConfig
+from libs.auth.credentials import hash_credential
+from libs.init.init_app import set_app_properties
 
 
 DB_FILE = Path(os.environ["DB_FILE"])
@@ -21,14 +25,17 @@ try:
     ):
         connection.execute(f"DELETE FROM {table}")
 
-    legacy_hash = lambda value: hashlib.sha256(value.encode()).hexdigest()
+    seed_app = Flask(__name__)
+    set_app_properties(seed_app, getConfig())
+    with seed_app.app_context():
+        users = [
+            (1, hash_credential("admin-pass"), "browser-admin", "admin", "Browser Admin"),
+            (2, hash_credential("coach-pass"), "browser-coach", "coach", "Browser Coach"),
+            (3, hash_credential("player-access"), None, "player", "Falcons Players"),
+        ]
     connection.executemany(
         "INSERT INTO Users (id, password_hash, username, role, display_name) VALUES (?, ?, ?, ?, ?)",
-        [
-            (1, legacy_hash("admin-pass"), "browser-admin", "admin", "Browser Admin"),
-            (2, legacy_hash("coach-pass"), "browser-coach", "coach", "Browser Coach"),
-            (3, legacy_hash("player-access"), None, "player", "Falcons Players"),
-        ],
+        users,
     )
     connection.executemany(
         "INSERT INTO Teams (id, year, name, logo_path) VALUES (?, ?, ?, ?)",

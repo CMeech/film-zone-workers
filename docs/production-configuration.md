@@ -8,6 +8,7 @@ environment file):
 | --- | --- |
 | `FILMZONE_ENV` | Must be `production`. |
 | `FLASK_SECRET_KEY` | Required, private random value used to sign sessions. It must not be `super_secret_session_key`. |
+| `HMAC_SECRET_KEY` | Required, private random value used for credentials. Set it separately from the session key in the environment or as a Worker secret. Keep it stable across deployments. Changing it invalidates stored credentials. |
 | `SESSION_COOKIE_SECURE` | Defaults to `true` in production. Only set to `false` for an explicitly non-HTTPS diagnostic environment. |
 | `SESSION_COOKIE_DOMAIN` | Current deployment-specific cookie domain; confirm the live `app.filmzone.ca` value before changing it. |
 | `CACHE_TYPE` | Use `RedisCache` when more than one process or instance serves requests. |

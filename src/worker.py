@@ -49,7 +49,7 @@ SIGN_IN_PATHS = {"/auth/login/access", "/auth/login/user"}
 # Wrangler exposes these values as bindings. Pass a copy of the settings to
 # Flask at startup without altering the process environment or other bindings.
 worker_environ = environ.copy()
-for setting in SESSION_COOKIE_BINDINGS:
+for setting in (*SESSION_COOKIE_BINDINGS, "HMAC_SECRET_KEY"):
     value = getattr(env, setting, None)
     if value is not None:
         worker_environ[setting] = value

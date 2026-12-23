@@ -37,7 +37,7 @@ services:
       - sh
       - -ec
       - |
-        printf 'FILMZONE_LOCAL_SPIKE=1\n' > .dev.vars
+        printf 'FILMZONE_LOCAL_SPIKE=1\nHMAC_SECRET_KEY=worker-spike-credentials-only\n' > .dev.vars
         exec uv run pywrangler dev --local --ip 0.0.0.0 --port 8787
 
   browser:

@@ -10,6 +10,7 @@ services:
     environment:
       - FILMZONE_ENV=production
       - FLASK_SECRET_KEY=${FLASK_SECRET_KEY:-}
+      - HMAC_SECRET_KEY=${HMAC_SECRET_KEY:-}
       - FLASK_ENV=production
       - NODE_ENV=production
     healthcheck:

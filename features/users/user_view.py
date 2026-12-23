@@ -1,5 +1,4 @@
 from config.config import getConfig
-from features.teams import team_repository
 from features.users import user_repository
 from features.users.role import Role
 from flask import Blueprint, flash, render_template, redirect, request
@@ -73,13 +72,12 @@ def register_player():
         team_id = None
         try:
             password = request.form['password']
-            team_id = request.form['teamId']
+            team_id = int(request.form['teamId'])
             password_hash = hash_credential(password)
-            player = user_repository.create_access_code(password_hash, Role.PLAYER)
-            team_repository.link_team_to_user(team_id, player.id)
+            user_repository.create_access_code(password_hash, team_id)
             flash(f"Player access code registered successfully for team with id {team_id}")
-        except Exception as e:
-            logger.error(f"Failed to register player for team with id {team_id}: {e}")
+        except Exception:
+            logger.error("Failed to register player for team with id %s", team_id)
             error_message = "Failed to register player."
             flash(error_message)
     return render_template('user/register-player.html')
@@ -107,12 +105,14 @@ def reset_password():
                 raise Exception("Only admins can reset other users' passwords")
             if user_id is None:
                 user_id = get_user_profile().user.id
+            else:
+                user_id = int(user_id)
             password = request.form['password']
             password_hash = hash_credential(password)
             user_repository.reset_password(user_id, password_hash)
             flash(f"Password reset successfully for user with id {user_id}.")
-        except Exception as e:
-            logger.error(f"Failed to reset password for user with id {user_id}: {e}")
+        except Exception:
+            logger.error("Failed to reset password for user with id %s", user_id)
             error_message = "Failed to reset password."
             flash(error_message)
     return render_template('user/reset-password.html')

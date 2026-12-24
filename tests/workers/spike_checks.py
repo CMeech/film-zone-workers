@@ -1,7 +1,10 @@
 import json
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
+from http.cookies import SimpleCookie
+from urllib.parse import urlencode
 
 import pytest
 from flask import Flask
@@ -11,13 +14,16 @@ from config.env_config import DEVELOPMENT_SECRET_KEY
 PRIVATE_CACHE_CONTROL = "private, no-store"
 
 
-def request(method, path, *, cookie="", csrf=None):
+def request(method: str, path: str, *, cookie: str = "", csrf: str | None = None,
+            form: dict[str, str] | None = None, port: int = 8787):
     headers = {"Cookie": cookie}
     if csrf is not None:
         headers["X-CSRFToken"] = csrf
-    connection = HTTPConnection("localhost", 8787, timeout=20)
+    if form is not None:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    connection = HTTPConnection("localhost", port, timeout=20)
     try:
-        connection.request(method, path, headers=headers)
+        connection.request(method, path, body=urlencode(form) if form else None, headers=headers)
         response = connection.getresponse()
         return response.status, response.headers, response.read().decode()
     finally:
@@ -302,3 +308,45 @@ def test_private_resource_lifecycle(name, size):
         assert call("GET", view)[2] == payload
     assert call("DELETE", delete)[0] == 200
     assert call("GET", view)[0] == 404
+
+
+def sign_in(role: str) -> str:
+    path = "/auth/login/user" if role == "coach" else "/auth/login/access"
+    status, headers, page = request("GET", path)
+    assert status == 200
+    form = {"password": f"local-{role}"}
+    if role == "coach":
+        form["username"] = "session-coach"
+    csrf = re.search(r'name="csrf_token"\s+value="([^"]+)"', page)[1]
+    status, headers, _ = request(
+        "POST", path, cookie=headers["Set-Cookie"].split(";")[0], csrf=csrf, form=form
+    )
+    assert status == 302
+    cookies = SimpleCookie()
+    for header in headers.get_all("Set-Cookie"):
+        cookies.load(header)
+    assert cookies["activeTeamId"].value == "1"
+    return f"session={cookies['session'].value}; activeTeamId=1"
+
+
+@pytest.mark.parametrize("role", ["coach", "player"])
+def test_shared_sessions(role: str):
+    # A second Wrangler process can share the local D1 volume on another port.
+    peer = int(os.environ.get("SESSION_PEER_PORT", "8787"))
+    first = sign_in(role)
+    status, _, body = request("GET", "/_spike/team", cookie=first, port=peer)
+    assert status == 200
+    if role == "coach":
+        assert "session-coach" in body and "Spike Team One" in body
+    else:
+        assert "not authorized to access this page" in body
+    assert request("GET", "/games/list/json", cookie=first, port=peer)[0] == 200
+    assert request("GET", "/team/select/1", cookie=first, port=peer)[0] == 302
+    assert "Access Denied" in request("GET", "/team/select/2", cookie=first, port=peer)[2]
+    second = sign_in(role)
+    assert request("GET", "/dashboard/", cookie=first, port=peer)[0] == 200
+    assert request("GET", "/auth/logout", cookie=first)[0] == 302
+    assert request("GET", "/dashboard/", cookie=first, port=peer)[0] == 302
+    assert request("GET", "/dashboard/", cookie=second, port=peer)[0] == 200
+    assert request("GET", "/auth/logout", cookie=second, port=peer)[0] == 302
+    assert request("GET", "/dashboard/", cookie=second)[0] == 302

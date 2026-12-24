@@ -1,23 +1,29 @@
-from flask import redirect, session
+from collections.abc import Callable
 from functools import wraps
-from features.auth.auth_service import get_user_from_token
-from libs.context.user_context import set_user_profile
+from typing import Any
+
+from flask import g, redirect, request, session
+from werkzeug.exceptions import ServiceUnavailable
+
+from features.auth.session_repository import load_session
 from libs.logging.logging import logger
 
-def require_auth(f):
-    """
-    Decorator to require authentication to access a view.
 
-    If the user is not authenticated (i.e. session['auth_token'] is not
-    equal to the access password), redirect to the login page.
-    """
+def require_auth(f: Callable) -> Callable:
     @wraps(f)
-    def wrapper(*args, **kwargs):
-        token = session.get('auth_token')
-        profile = get_user_from_token(token)
-        if profile is None:
-            return redirect('/auth/login/access')
-        set_user_profile(profile)
-        logger.debug(f"User {profile.user.username} is authenticated")
+    def wrapper(*args: Any, **kwargs: Any):
+        token = session.get("auth_token")
+        if not token:
+            return redirect("/auth/login/access")
+        if not request.environ.get("filmzone.session_checked"):
+            try:
+                g.user_profile = load_session(token)
+                request.environ["filmzone.session_checked"] = True
+            except Exception:
+                logger.error("Session validation failed")
+                raise ServiceUnavailable("Temporarily unavailable. Please try again.") from None
+        if g.user_profile is None:
+            return redirect("/auth/login/access")
         return f(*args, **kwargs)
+
     return wrapper

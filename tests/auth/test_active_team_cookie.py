@@ -101,10 +101,8 @@ def test_authorized_team_selection_sets_hardened_cookie(
     )
     monkeypatch.setattr(
         team_view.team_repository,
-        "get_teams_by_user_id",
-        lambda user_id: [
-            SimpleNamespace(id=17, name="Varsity", logo_path="/logo.png")
-        ],
+        "get_team_by_id",
+        lambda team_id: SimpleNamespace(id=team_id, name="Varsity", logo_path="/logo.png"),
     )
 
     response = client.get("/team/select/17")

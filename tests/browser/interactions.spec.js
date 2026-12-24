@@ -32,6 +32,7 @@ test('admin account login and team form lifecycle', async ({ page }) => {
 
 test('coach/admin representative create form validation', async ({ page }) => {
   await loginAsAdmin(page);
+  await page.goto('/team/select/101');
   await page.goto('/announcements/list');
   const submit = page.getByRole('button', { name: 'Post Announcement' });
   await expect(submit).toBeDisabled();

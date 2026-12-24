@@ -28,3 +28,10 @@ docker compose up --build -d worker
 ```
 
 Run `unset COMPOSE_FILE` before switching back to the default Compose workflow.
+
+## Local Worker acceptance
+
+Run `tests/acceptance/run.sh` from the checkout root to run pytest and Chromium
+through Docker Compose. The runner uses port 8789 by default
+(`FILMZONE_ACCEPTANCE_PORT` overrides it), starts with fresh D1 and R2 state,
+checks persistence across a Worker restart, and removes the test stack on exit.

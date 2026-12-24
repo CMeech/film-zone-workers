@@ -13,6 +13,9 @@ from libs.security.security_headers import CONTENT_TYPE_OPTIONS, REFERRER_POLICY
 
 SIGN_IN_PATHS = {"/auth/login/access", "/auth/login/user"}
 CONFIG_BINDINGS = (
+    "ADMIN_USERNAME",
+    "ADMIN_PASSWORD",
+    "ADMIN_DISPLAY_NAME",
     "FILMZONE_ENV",
     "FLASK_SECRET_KEY",
     "HMAC_SECRET_KEY",

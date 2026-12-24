@@ -15,6 +15,9 @@ def set_app_properties(app: Flask, config: EnvConfig) -> None:
         raise ConfigError("HMAC_SECRET_KEY is required")
     if config.HMAC_SECRET_KEY == config.FLASK_SECRET_KEY:
         raise ConfigError("HMAC_SECRET_KEY must differ from FLASK_SECRET_KEY")
+    app.config['ADMIN_USERNAME'] = config.ADMIN_USERNAME
+    app.config['ADMIN_PASSWORD'] = config.ADMIN_PASSWORD
+    app.config['ADMIN_DISPLAY_NAME'] = config.ADMIN_DISPLAY_NAME
     app.config['HMAC_SECRET_KEY'] = config.HMAC_SECRET_KEY.encode("utf-8")
     app.config['SECRET_KEY'] = config.FLASK_SECRET_KEY
     app.config['SESSION_COOKIE_SECURE'] = config.SESSION_COOKIE_SECURE

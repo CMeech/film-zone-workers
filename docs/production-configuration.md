@@ -11,10 +11,17 @@ configuration uses synthetic bindings for development.
 | `FILMZONE_ENV` | Set to `production` to enable production configuration validation. |
 | `FLASK_SECRET_KEY` | Private random Worker secret used to sign sessions. |
 | `HMAC_SECRET_KEY` | Separate private Worker secret used for credentials. Keep it stable because changing it invalidates stored credentials. |
+| `ADMIN_USERNAME` | Username for the first administrator. |
+| `ADMIN_PASSWORD` | Private Worker secret for the first administrator's password. |
+| `ADMIN_DISPLAY_NAME` | Display name for the first administrator. |
 | `SESSION_COOKIE_SECURE` | Defaults to true in production. |
 | `SESSION_COOKIE_DOMAIN` | Domain of the deployed FilmZone hostname. |
 | `SESSION_COOKIE_SAMESITE` | Defaults to `Strict`. |
 | `SESSION_COOKIE_NAME` | Defaults to `session`. |
+
+Set all three administrator bindings before opening `/user/initialize` on
+a freshly migrated D1 database. Once an administrator exists, the route
+redirects to the dashboard without creating another account.
 
 D1 stores authentication sessions shared by Worker instances. The Worker
 applies the sign-in rate limit before dispatching sign-in POSTs to Flask.

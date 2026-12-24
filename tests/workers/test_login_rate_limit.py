@@ -6,7 +6,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from flask import Flask
 
+from config.env_config import EnvConfig
+from features.users import user_view
+from features.users.role import Role
+from libs.auth.credentials import verify_credential
 from libs.init import init_app
 
 WORKER_FILE = Path(__file__).resolve().parents[2] / "src" / "worker.py"
@@ -49,6 +54,43 @@ def test_worker_checks_d1_binding_without_queries(worker_runtime: SimpleNamespac
     with pytest.raises(RuntimeError, match="Missing FilmZone D1 database binding: DB"):
         run_path(str(WORKER_FILE))
     worker_runtime.create_app.assert_not_called()
+
+
+def test_admin_bootstrap_uses_worker_bindings(
+    worker_runtime: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name, value in {
+        "FILMZONE_ENV": "production",
+        "FLASK_SECRET_KEY": "bootstrap-test-session-key",
+        "HMAC_SECRET_KEY": "bootstrap-test-credential-key",
+        "ADMIN_USERNAME": "bootstrap-admin",
+        "ADMIN_PASSWORD": "bootstrap-test-password",
+        "ADMIN_DISPLAY_NAME": "Bootstrap Admin",
+    }.items():
+        monkeypatch.delenv(name, raising=False)
+        setattr(worker_runtime.env, name, value)
+
+    create_user = Mock()
+    monkeypatch.setattr(user_view.user_repository, "admin_exists", lambda: False)
+    monkeypatch.setattr(user_view.user_repository, "create_user", create_user)
+
+    def create_test_app(*, config: EnvConfig) -> Flask:
+        app = Flask(__name__)
+        init_app.set_app_properties(app, config)
+        app.register_blueprint(user_view.user_bp, url_prefix="/user")
+        return app
+
+    worker_runtime.create_app.side_effect = create_test_app
+    app = run_path(str(WORKER_FILE))["app"]
+    response = app.test_client().get("/user/initialize")
+
+    assert response.status_code == 302
+    assert response.location == "/dashboard"
+    create_user.assert_called_once()
+    username, display_name, password_hash, role = create_user.call_args.args
+    assert (username, display_name, role) == ("bootstrap-admin", "Bootstrap Admin", Role.ADMIN)
+    with app.app_context():
+        assert verify_credential(password_hash, "bootstrap-test-password")
 
 
 @pytest.fixture

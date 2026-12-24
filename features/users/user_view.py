@@ -1,7 +1,6 @@
-from config.config import getConfig
 from features.users import user_repository
 from features.users.role import Role
-from flask import Blueprint, flash, render_template, redirect, request
+from flask import Blueprint, current_app, flash, render_template, redirect, request
 from libs.auth.pre_authorize import pre_authorize
 from libs.auth.require_auth import require_auth
 from libs.context.user_context import get_user_profile
@@ -25,9 +24,9 @@ def initialize_admin():
             logger.info("Admin already initialized")
         else:
             logger.info(f"Initializing admin with role {Role.ADMIN}")
-            password = getConfig().ADMIN_PASSWORD
-            username = getConfig().ADMIN_USERNAME
-            display_name = getConfig().ADMIN_DISPLAY_NAME
+            password = current_app.config["ADMIN_PASSWORD"]
+            username = current_app.config["ADMIN_USERNAME"]
+            display_name = current_app.config["ADMIN_DISPLAY_NAME"]
             if username is None or password is None or display_name is None:
                 raise Exception("Environment not configured correctly")
             user_repository.create_user(

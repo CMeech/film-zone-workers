@@ -22,12 +22,9 @@ from features.players.player_repository import create_player
 from features.resources.resource_repository import create_resource, get_resources_by_team_id
 from features.teams.team_repository import create_team
 from features.users.role import Role
-from features.users.user import User
 from libs.auth.pre_authorize import pre_authorize
-from libs.auth.profile import Profile
 from libs.auth.require_auth import require_auth
 from libs.auth.team_required import team_required
-from libs.cache.cache import cache
 from libs.context.user_context import get_active_team_id, get_user_profile
 from libs.init.init_app import create_app
 from libs.security.security_headers import CONTENT_TYPE_OPTIONS, REFERRER_POLICY
@@ -57,14 +54,9 @@ for setting in (*SESSION_COOKIE_BINDINGS, "HMAC_SECRET_KEY"):
 app = create_app(
     initialize_sqlite=False,
     initialize_limiter=False,
+    d1_sessions=True,
     config=getConfig(worker_environ),
 )
-
-with app.app_context():
-    for team_id, role in [(1, "coach"), (2, "coach"), (3, "coach"), (1, "player")]:
-        token = f"local-fixture-{role}-{team_id}"
-        user = User(team_id, token, "Local Fixture", role)
-        cache.set(token, Profile(user, [team_id], token, None, None), timeout=0)
 
 
 def bindings():
@@ -185,6 +177,8 @@ class Default(WorkerEntrypoint):
         if (request.method, url.path) not in {
             ("GET", "/_spike/team"),
             ("GET", "/_spike/query-plans"),
+            ("GET", "/"),
+            ("GET", "/dashboard"),
             ("GET", "/dashboard/"),
             ("GET", "/announcements/team"),
             ("GET", "/events/calendar/range"),
@@ -196,8 +190,13 @@ class Default(WorkerEntrypoint):
             ("POST", "/_spike/repositories"),
             ("GET", "/actuator/health"),
             ("GET", "/auth/login/access"),
+            ("GET", "/auth/login/user"),
+            ("POST", "/auth/login/access"),
+            ("POST", "/auth/login/user"),
+            ("GET", "/auth/logout"),
         } and not (
             (request.method in {"GET", "HEAD"} and re.fullmatch(r"/resources/view/[0-9]+", url.path))
+            or (request.method == "GET" and re.fullmatch(r"/team/select/[0-9]+", url.path))
             or (request.method == "DELETE" and re.fullmatch(r"/resources/delete/[0-9]+", url.path))
         ):
             return worker_not_found()

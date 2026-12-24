@@ -102,11 +102,15 @@ def test_sign_in_fails_closed_without_decision(worker_dispatch, failure):
 
 
 @pytest.mark.parametrize("path", ["/auth/login/access", "/auth/login/user"])
-def test_worker_spike_keeps_both_sign_in_posts_outside_allowlist(worker_dispatch, path):
+def test_local_sign_in_posts_require_rate_limit(worker_dispatch: tuple, path: str):
     entrypoint, limit, fetch = worker_dispatch
-    request = SimpleNamespace(method="POST", url=f"http://localhost:8787{path}")
+    request = SimpleNamespace(
+        method="POST", url=f"http://localhost:8787{path}",
+        headers={"CF-Connecting-IP": "192.0.2.58"},
+    )
+    limit.return_value = SimpleNamespace(success=False)
     response = asyncio.run(entrypoint.fetch(request))
 
-    assert response.status == 404
-    limit.assert_not_awaited()
+    assert response.status == 429
+    limit.assert_awaited_once_with({"key": "192.0.2.58"})
     fetch.assert_not_awaited()

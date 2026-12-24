@@ -4,6 +4,7 @@ import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from flask import Flask
 
 import pytest
 
@@ -148,3 +149,51 @@ def test_player_lookup_uses_partial_index(credential_db, code: str):
 
     assert "password_hash=?" not in before
     assert "users_player_password_hash_unique (password_hash=?)" in after
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE Users SET password_hash = 'changed' WHERE id = 1",
+    "UPDATE Users SET role = 'admin' WHERE id = 1",
+    "INSERT INTO UserTeams VALUES (1, 2)",
+    "DELETE FROM UserTeams WHERE user_id = 1",
+    "UPDATE UserTeams SET team_id = 2 WHERE user_id = 1",
+])
+def test_session_revocation_is_atomic(credential_db: Path, change: str):
+    with closing(sqlite3.connect(credential_db)) as connection:
+        connection.executescript("""
+            INSERT INTO Users (id, password_hash, role) VALUES (1, 'original', 'coach'), (2, 'other', 'coach');
+            INSERT INTO UserTeams VALUES (1, 1);
+            INSERT INTO AuthSessions VALUES ('a', 1, '{}', 1), ('b', 1, '{}', 1), ('c', 2, '{}', 1);
+            CREATE TRIGGER reject_delete BEFORE DELETE ON AuthSessions
+            BEGIN SELECT RAISE(ABORT, 'revocation failed'); END;
+        """)
+        with pytest.raises(sqlite3.IntegrityError, match="revocation failed"):
+            connection.execute(change)
+        assert connection.execute("SELECT password_hash, role FROM Users WHERE id = 1").fetchone() == ("original", "coach")
+        assert connection.execute("SELECT * FROM UserTeams").fetchall() == [(1, 1)]
+        assert connection.execute("SELECT count(*) FROM AuthSessions").fetchone() == (3,)
+        connection.execute("DROP TRIGGER reject_delete")
+        connection.execute(change)
+        assert connection.execute("SELECT token FROM AuthSessions").fetchall() == [("c",)]
+
+
+def test_session_insert_rechecks_credentials_and_teams(credential_db: Path, app: Flask):
+    from features.auth.session_repository import create_session, load_session, update_user_session_profile
+    from libs.auth.profile import Profile
+
+    app.config["D1_SESSIONS"] = True
+    user = user_repository.create_user("coach", "Coach", hash_credential("password"), Role.COACH)
+    profile = Profile(user, [], "new-session", None, None)
+    with closing(sqlite3.connect(credential_db)) as connection:
+        connection.execute("INSERT INTO UserTeams VALUES (?, 1)", (user.id,))
+        connection.commit()
+        assert not create_session(profile, "password")
+        profile.team_ids = [1]
+        assert not create_session(profile, "stale-password")
+        assert create_session(profile, "password")
+        assert load_session(profile.token).team_ids == [1]
+        connection.execute("UPDATE AuthSessions SET expires_at = unixepoch()")
+        connection.commit()
+        assert load_session(profile.token) is None
+        update_user_session_profile(profile)
+        assert load_session(profile.token) is None

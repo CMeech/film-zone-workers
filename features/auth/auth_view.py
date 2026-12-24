@@ -1,7 +1,8 @@
 from flask import Blueprint, flash, render_template, request, redirect, session, make_response
 
 from libs.auth.set_team import expire_team_header, set_team_header
-from libs.cache.cache import remove_from_cache
+from features.auth.session_repository import revoke_session
+from libs.logging.logging import logger
 from libs.security.rate_limit import limiter
 from features.auth.auth_service import authenticate_player_login, authenticate_coach_login
 
@@ -51,7 +52,11 @@ def user_login():
 def logout():
     token = session.pop('auth_token', None)
     if token is not None:
-        remove_from_cache(token)
+        try:
+            revoke_session(token)
+        except Exception:
+            logger.error("Session revocation failed during logout")
+            session.clear()
 
     response = make_response(redirect('/'))
     expire_team_header(response)

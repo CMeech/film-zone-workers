@@ -5,7 +5,6 @@ from flask import Flask
 from config.config import getConfig
 from config.env_config import ConfigError, EnvConfig
 
-from libs.cache.cache import init_cache
 from features.db.db import init_db
 from features.register_views import register_views
 from libs.security.security_headers import apply_security_headers
@@ -35,6 +34,7 @@ def create_app(
     *,
     initialize_sqlite: bool = True,
     initialize_limiter: bool = True,
+    d1_sessions: bool = False,
     config: EnvConfig | None = None,
 ) -> Flask:
     root = Path(__file__).resolve().parents[2]
@@ -43,6 +43,7 @@ def create_app(
         app,
         initialize_sqlite=initialize_sqlite,
         initialize_limiter=initialize_limiter,
+        d1_sessions=d1_sessions,
         config=config,
     )
 
@@ -52,12 +53,17 @@ def setup_app(
     *,
     initialize_sqlite: bool = True,
     initialize_limiter: bool = True,
+    d1_sessions: bool = False,
     config: EnvConfig | None = None,
 ) -> Flask:
     set_app_properties(app, config if config is not None else getConfig())
     if initialize_sqlite:
         init_db()
-    init_cache(app)
+    app.config["D1_SESSIONS"] = d1_sessions
+    if not d1_sessions:
+        from libs.cache.cache import init_cache
+
+        init_cache(app)
     # Rate limiter must be setup before views are registered
     if initialize_limiter:
         init_limiter(app, limiter)

@@ -5,8 +5,8 @@ from features.users.role import Role
 from libs.auth.pre_authorize import pre_authorize
 from libs.auth.require_auth import require_auth
 from libs.auth.set_team import set_team_header
-from libs.cache.cache import add_to_cache
-from libs.context.user_context import get_user_profile, set_user_profile
+from features.auth.session_repository import update_user_session_profile
+from libs.context.user_context import get_user_profile
 from libs.logging.logging import logger
 from libs.security.rate_limit import limiter
 
@@ -62,19 +62,16 @@ def view_user_teams():
 
 @team_bp.route('/select/<int:team_id>', methods=['GET'])
 @require_auth
-def select_user_team(team_id):
+def select_user_team(team_id: int):
     user_profile = get_user_profile()
     allowed_teams = user_profile.team_ids
     if team_id in allowed_teams:
         response = make_response(redirect("/dashboard"))
         set_team_header(team_id, response)
-        user_teams = team_repository.get_teams_by_user_id(user_profile.user.id)
-        new_team = next((matching for matching in user_teams if matching.id == team_id), None)
-        # Update the cached profile
+        new_team = team_repository.get_team_by_id(team_id)
         user_profile.active_team_logo = new_team.logo_path
         user_profile.active_team_name = new_team.name
-        set_user_profile(user_profile)
-        add_to_cache(user_profile.token, user_profile, 7200)
+        update_user_session_profile(user_profile)
         return response
     error_message = "Access Denied."
     flash(error_message)

@@ -25,6 +25,8 @@ def worker_runtime(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         env=SimpleNamespace(DB=Mock()),
         fetch=AsyncMock(return_value=object()),
         limit=AsyncMock(return_value=SimpleNamespace(success=True)),
+        general_limit=AsyncMock(return_value=SimpleNamespace(success=True)),
+        assets=AsyncMock(return_value=object()),
         create_app=Mock(),
     )
     monkeypatch.setattr(init_app, "create_app", runtime.create_app)
@@ -96,7 +98,11 @@ def test_admin_bootstrap_uses_worker_bindings(
 @pytest.fixture
 def worker(worker_runtime: SimpleNamespace) -> SimpleNamespace:
     instance = run_path(str(WORKER_FILE))["Default"]()
-    instance.env = SimpleNamespace(SIGN_IN_RATE_LIMITER=SimpleNamespace(limit=worker_runtime.limit))
+    instance.env = SimpleNamespace(
+        SIGN_IN_RATE_LIMITER=SimpleNamespace(limit=worker_runtime.limit),
+        GENERAL_RATE_LIMITER=SimpleNamespace(limit=worker_runtime.general_limit),
+        ASSETS=SimpleNamespace(fetch=worker_runtime.assets),
+    )
     return instance
 
 
@@ -115,8 +121,9 @@ def test_sign_in_uses_trusted_ip_before_flask(
         return worker_runtime.fetch.return_value
 
     worker_runtime.fetch.side_effect = dispatch
-    response = asyncio.run(worker.fetch(login_request(path, "2001:0db8::58")))
+    response = asyncio.run(worker.fetch(worker_request(path, "2001:0db8::58")))
 
+    worker_runtime.general_limit.assert_not_awaited()
     worker_runtime.limit.assert_awaited_once_with({"key": "2001:db8::58"})
     if allowed:
         assert response is worker_runtime.fetch.return_value
@@ -131,7 +138,7 @@ def test_sign_in_fails_closed_without_trusted_decision(
     worker: SimpleNamespace, worker_runtime: SimpleNamespace, client_ip: str | None,
 ) -> None:
     worker_runtime.limit.side_effect = RuntimeError("binding unavailable")
-    response = asyncio.run(worker.fetch(login_request(SIGN_IN_PATHS[0], client_ip)))
+    response = asyncio.run(worker.fetch(worker_request(SIGN_IN_PATHS[0], client_ip)))
 
     assert response.status == 503
     worker_runtime.fetch.assert_not_awaited()
@@ -139,8 +146,46 @@ def test_sign_in_fails_closed_without_trusted_decision(
         worker_runtime.limit.assert_not_awaited()
 
 
-def login_request(path: str, client_ip: str | None) -> SimpleNamespace:
+@pytest.mark.parametrize("path,method", [
+    ("/dashboard?x=1", "GET"), ("/games/save", "POST"), ("/auth/logout", "GET"),
+    ("/auth/login/user", "GET"), ("/auth/login/access", "GET"),
+    ("/static/js/app.js", "GET"),
+])
+@pytest.mark.parametrize("allowed", [True, False])
+def test_general_limit_before_dispatch(
+    worker: SimpleNamespace, worker_runtime: SimpleNamespace, path: str, method: str, allowed: bool,
+) -> None:
+    worker_runtime.general_limit.return_value = SimpleNamespace(success=allowed)
+    request = worker_request(path, "2001:0db8::71", method=method)
+    response = asyncio.run(worker.fetch(request))
+
+    worker_runtime.general_limit.assert_awaited_once_with({"key": "2001:db8::71"})
+    worker_runtime.limit.assert_not_awaited()
+    if allowed:
+        target = worker_runtime.assets if path.startswith("/static/") else worker_runtime.fetch
+        assert response is target.return_value
+    else:
+        assert response.status == 429
+        assert response.headers["Retry-After"] == "10"
+        assert response.headers["Cache-Control"] == "no-store"
+        worker_runtime.fetch.assert_not_awaited()
+        worker_runtime.assets.assert_not_awaited()
+
+
+@pytest.mark.parametrize("client_ip", [None, "not-an-ip", "192.0.2.71"])
+def test_general_limit_fails_closed(
+    worker: SimpleNamespace, worker_runtime: SimpleNamespace, client_ip: str | None,
+) -> None:
+    worker_runtime.general_limit.side_effect = RuntimeError("binding unavailable")
+    response = asyncio.run(worker.fetch(worker_request("/dashboard", client_ip)))
+    assert response.status == 503
+    worker_runtime.fetch.assert_not_awaited()
+    if client_ip != "192.0.2.71":
+        worker_runtime.general_limit.assert_not_awaited()
+
+
+def worker_request(path: str, client_ip: str | None, *, method: str = "POST") -> SimpleNamespace:
     return SimpleNamespace(
-        method="POST", url=f"http://localhost:8787{path}",
+        method=method, url=f"http://localhost:8787{path}",
         headers={"CF-Connecting-IP": client_ip, "X-Forwarded-For": "192.0.2.20"},
     )

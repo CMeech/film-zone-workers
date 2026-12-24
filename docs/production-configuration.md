@@ -2,7 +2,15 @@
 
 Configure the deployed Worker separately from the local Wrangler environment.
 Production requires the `DB` D1 binding, the private `RESOURCES` R2 bucket,
-the `ASSETS` static assets binding, and the `SIGN_IN_RATE_LIMITER` binding.
+the `ASSETS` static assets binding, and two rate limit bindings. Configure
+each limiter with a distinct namespace ID before deploying. Requests
+subject to a missing limiter receive HTTP 503.
+
+| Binding | Requests per client IP per Cloudflare location |
+| --- | --- |
+| `GENERAL_RATE_LIMITER` | 200 per 10 seconds for all requests except sign-in POSTs, including static assets |
+| `SIGN_IN_RATE_LIMITER` | 60 per 60 seconds across both sign-in POST endpoints |
+
 FilmZone checks for `DB` during Worker initialization. The local Wrangler
 configuration uses synthetic bindings for development.
 

@@ -6,7 +6,7 @@ esbuild and Tailwind and served through the Workers assets binding.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/worker.py` | Worker entry point, binding validation, static assets, and sign-in rate limiting |
+| `src/worker.py` | Worker entry point, binding validation, static assets, and rate limiting |
 | `libs/init/init_app.py` | Flask factory and blueprint, template, and security setup |
 | `features/<name>/` | Feature routes, repositories, and data objects |
 | `features/db/db.py` | Parameterized D1 access through request-local bindings |
@@ -30,7 +30,8 @@ esbuild and Tailwind and served through the Workers assets binding.
 ## Requests and team isolation
 
 Named users sign in with a username and password. Players use an access code.
-The Worker applies the sign-in rate limit using the Cloudflare client IP.
+The Worker limits requests by Cloudflare client IP before asset or Flask
+dispatch. Only sign-in POSTs use a separate counter.
 FilmZone verifies the HMAC credential digest, stores an opaque session token
 and profile in D1, and puts the token in a signed Flask session cookie. The
 HTTP-only `activeTeamId` cookie selects the active team.

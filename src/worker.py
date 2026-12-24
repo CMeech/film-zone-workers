@@ -12,6 +12,7 @@ from libs.init.init_app import create_app
 from libs.security.security_headers import CONTENT_TYPE_OPTIONS, REFERRER_POLICY
 
 SIGN_IN_PATHS = {"/auth/login/access", "/auth/login/user"}
+GENERAL_RETRY_SECONDS = 10
 CONFIG_BINDINGS = (
     "ADMIN_USERNAME",
     "ADMIN_PASSWORD",
@@ -41,32 +42,35 @@ app = create_app(config=getConfig(worker_environ))
 class Default(WorkerEntrypoint):
     async def fetch(self, request: Request) -> Response:
         path = urlsplit(request.url).path
-        if path.startswith("/static/"):
-            return await self.env.ASSETS.fetch(request)
-
         # WSGI decodes the path before Werkzeug normalizes its leading slash.
         # This covers paths where decoding produces multiple leading slashes
         flask_path = "/" + unquote(path).lstrip("/")
-        if request.method == "POST" and flask_path in SIGN_IN_PATHS:
-            status = await self.sign_in_rejection(request.headers.get("CF-Connecting-IP"))
-            if status is not None:
-                return Response(
-                    status.phrase,
-                    status=int(status),
-                    headers={
-                        "Cache-Control": "no-store",
-                        "X-Content-Type-Options": CONTENT_TYPE_OPTIONS,
-                        "Referrer-Policy": REFERRER_POLICY,
-                    },
-                )
+        is_sign_in = request.method == "POST" and flask_path in SIGN_IN_PATHS
+        status = await self.rate_limit_rejection(
+            request.headers.get("CF-Connecting-IP"), is_sign_in=is_sign_in,
+        )
+        if status is not None:
+            headers = {
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": CONTENT_TYPE_OPTIONS,
+                "Referrer-Policy": REFERRER_POLICY,
+            }
+            if not is_sign_in and status == HTTPStatus.TOO_MANY_REQUESTS:
+                headers["Retry-After"] = str(GENERAL_RETRY_SECONDS)
+            return Response(status.phrase, status=int(status), headers=headers)
+        if path.startswith("/static/"):
+            return await self.env.ASSETS.fetch(request)
         return await wsgi.fetch(app, request, self.env)
 
-    async def sign_in_rejection(self, client_ip: str | None) -> HTTPStatus | None:
+    async def rate_limit_rejection(
+        self, client_ip: str | None, *, is_sign_in: bool,
+    ) -> HTTPStatus | None:
         if not isinstance(client_ip, str) or "%" in client_ip:
             return HTTPStatus.SERVICE_UNAVAILABLE
         try:
             key = str(ip_address(client_ip))
-            decision = await self.env.SIGN_IN_RATE_LIMITER.limit(Object.new(key=key))
+            limiter = self.env.SIGN_IN_RATE_LIMITER if is_sign_in else self.env.GENERAL_RATE_LIMITER
+            decision = await limiter.limit(Object.new(key=key))
             if decision.success is True:
                 return None
             if decision.success is False:

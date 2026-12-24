@@ -1,19 +1,50 @@
-# Here's how to run the unit tests with Docker
-# docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
+x-test-worker: &test-worker
+  build:
+    context: .
+    dockerfile: Dockerfile.workers
+    target: test-worker
+  image: ${COMPOSE_PROJECT_NAME}-test-worker
 
 services:
-  app-tests:
+  migrate:
+    extends:
+      file: docker-compose.yml
+      service: migrate
+
+  seed:
+    extends:
+      file: docker-compose.yml
+      service: seed
+
+  worker:
+    extends:
+      file: docker-compose.yml
+      service: worker
+    <<: *test-worker
+    ports: !reset []
+
+  unit:
     build:
       context: .
-      dockerfile: Dockerfile # test using prod build
+      dockerfile: Dockerfile.workers
+      target: unit
+
+  integration:
+    <<: *test-worker
+    network_mode: service:worker
     environment:
-      - PYTHONPATH=/app
-      - RUN_TESTS=True
-      - HMAC_SECRET_KEY=pytest-credentials-only
-    volumes:
-      - .:/app
-      - sqlite-test-data:/app/stats-data
-    entrypoint: ["pytest"]
+      FILMZONE_TEST_ORIGIN: http://localhost:8787
+    command: [".venv/bin/python", "-m", "pytest", "-q", "tests/integration/checks.py"]
+
+  browser:
+    build:
+      context: .
+      dockerfile: Dockerfile.workers
+      target: browser
+    network_mode: service:worker
+    environment:
+      PLAYWRIGHT_BASE_URL: http://localhost:8787
+      CI: "1"
 
 volumes:
-  sqlite-test-data:
+  worker-state:

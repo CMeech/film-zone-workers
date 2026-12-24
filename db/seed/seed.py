@@ -1,4 +1,4 @@
-"""Emit deterministic fixture SQL for Wrangler's disposable local bindings."""
+"""Emit deterministic fixture SQL for local Wrangler bindings."""
 
 from hmac import digest
 from os import environ

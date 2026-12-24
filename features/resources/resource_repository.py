@@ -33,15 +33,6 @@ def create_resource(filename: str, file_path: str, team_id: int) -> Resource:
     result = fetch_one(query, params)
     return Resource(*result)
 
-def delete_resource(resource_id: int) -> bool:
-    query = """
-            DELETE FROM Files
-            WHERE id = ? \
-            """
-    execute_modifying_query(query, (resource_id,))
-    return True
-
-
 def discard_upload(team_id: int, key: str) -> None:
     execute_modifying_query(
         "DELETE FROM Files WHERE team_id = ? AND file_path = ?", (team_id, key)

@@ -1,76 +1,41 @@
 # FilmZone verification workflow
 
-Run all automated and frontend verification through Docker Compose. Start with
-the smallest relevant checks, then run the complete suite when the change is
-ready.
+Run automated and browser checks through Docker Compose. Start with the
+smallest relevant suite, then run `sh tests/integration/run.sh` before handing
+off a change.
 
 ## Expected scope
 
-- Backend changes require focused pytest coverage and the affected tests.
-- UI changes require rebuilt assets and browser checks at representative mobile
-  and desktop widths.
-- Authentication or team-context changes require unauthenticated, wrong-role,
-  wrong-team, and valid-access cases.
-- Every bug fix or feature change requires the relevant local browser regression
-  coverage or a basic browser smoke test, including backend changes that can
-  affect startup, sessions, authentication, or rendered routes.
+- Use focused pytest checks for backend changes. Exercise D1 behavior through
+  the local Wrangler Worker.
+- Use anonymous, wrong-role, wrong-team, and authorized cases for changes to
+  auth and team context. Check that a denied write leaves the record intact.
+- Rebuild assets for UI changes and verify at representative mobile and desktop
+  widths. The critical Playwright suite uses 390×844 and 1440×900.
+- For startup or fixture changes, verify fresh migrations, initial data,
+  restart persistence, and the explicit development reset.
+- Add a local browser smoke check when a change affects a route outside the
+  automated browser suite.
 
 ## Browser smoke test
 
-1. Start the application with the development command in
-   `docs/development.md`; do not substitute a host-side Flask server.
-2. Open `http://localhost:<port>`.
-3. Log in with an isolated browser-test user that belongs to a team.
-4. Confirm the dashboard renders and its background announcement request
-   succeeds, proving active-team context is available.
-5. Exercise the route affected by the change at mobile and desktop widths.
-6. Inspect the browser console and application-server output for failed
-   background requests. A rendered page alone is insufficient.
-
-Do not assume a persistent development admin still has its checked-in password.
-Prefer an isolated browser-test user and team. Stored roles are lowercase:
-`admin`, `coach`, and `player`.
-
-When a test-setup mistake produces an expected error, identify it explicitly
-and inspect logs again from the beginning of the successful run. Do not call a
-complete log clean while it contains an unexplained error.
+Use the [development workflow](development.md) and a disposable Compose project
+with synthetic data. Sign in with a user who belongs to a team, confirm that
+the dashboard renders and the background announcements request succeeds, and
+exercise the affected route at mobile and desktop widths. Inspect the browser
+console and Worker logs for failed requests. Keep the expected failures from
+any deliberate negative checks distinct from unexpected errors.
 
 ## Test data and cleanup
 
-- Prefer a disposable database or Docker volume for browser-test records.
-- If verification must write to the tracked runtime database, first record
-  whether it is clean, delete only records created by the verification, and
-  report any remaining binary database modification.
-- Clean up temporary users, teams, containers, networks, and volumes.
-- Restore an exact tracked runtime-data file only when its pre-test state was
-  recorded as clean and every modification to it came from the current
-  verification run. Otherwise ask before restoring it.
-
-## Redis changes
-
-For Flask-Caching changes, exercise all applicable cases against disposable
-live Redis containers:
-
-- URL-based configuration.
-- Component host/port/database configuration without authentication.
-- Component configuration with `requirepass`.
-- Invalid credentials producing a clear production-startup failure.
-
-Flask-Caching authentication tokens and Flask-Limiter counters use separate
-stores unless both extensions are configured explicitly.
+The regression runner gives each run a new Compose project and removes its
+containers and volumes on exit. Use the same isolation for manual tests.
+Keep local development volumes, legacy database files, and uploaded runtime
+resources outside verification.
 
 ## Verification evidence
 
-Update the development task document after verification. Under `Verification`,
-record:
-
-- Exact commands and automated suites executed.
-- Pass/fail counts and warnings.
-- Live-service scenarios.
-- Browser routes and viewport sizes.
-- Browser-console and server-log results.
-- Workarounds, skipped checks, and outstanding failures.
-- Temporary data and infrastructure cleanup.
-
-Distinguish tests written from tests executed. Do not mark a task complete
-merely because coverage was added.
+Record the revision, Compose commands, counts and warnings, live service
+scenarios, browser routes and viewport sizes, console and Worker results,
+skipped checks, and cleanup status in the Plane ticket. Distinguish tests
+written from tests executed.

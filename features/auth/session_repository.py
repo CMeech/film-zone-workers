@@ -1,7 +1,5 @@
 import json
 
-from flask import current_app
-
 from features.db.db import execute_modifying_query, fetch_one
 from features.users.user import User
 from libs.auth.credentials import hash_credential
@@ -29,12 +27,6 @@ def serialize_profile(profile: Profile) -> str:
 
 
 def create_session(profile: Profile, credential: str) -> bool:
-    if not current_app.config["D1_SESSIONS"]:
-        from libs.cache.cache import add_to_cache
-
-        add_to_cache(profile.token, profile, SESSION_SECONDS)
-        return True
-
     # Recheck the login snapshot in the insert so a concurrent account change
     # cannot revoke existing sessions and then leave a stale new one behind.
     inserted = fetch_one("""
@@ -60,11 +52,6 @@ def create_session(profile: Profile, credential: str) -> bool:
 
 
 def load_session(token: str) -> Profile | None:
-    if not current_app.config["D1_SESSIONS"]:
-        from libs.cache.cache import get_value
-
-        return get_value(token)
-
     # The existing D1 binding uses primary reads without a replica session.
     row = fetch_one(LOOKUP_BY_TOKEN, (token,))
     if row is None:
@@ -77,12 +64,6 @@ def load_session(token: str) -> Profile | None:
 
 
 def update_user_session_profile(profile: Profile) -> None:
-    if not current_app.config["D1_SESSIONS"]:
-        from libs.cache.cache import add_to_cache
-
-        add_to_cache(profile.token, profile, SESSION_SECONDS)
-        return
-
     # Never recreate a revoked session or extend its original deadline.
     execute_modifying_query("""
         UPDATE AuthSessions SET profile = ?
@@ -91,9 +72,4 @@ def update_user_session_profile(profile: Profile) -> None:
 
 
 def revoke_session(token: str) -> None:
-    if not current_app.config["D1_SESSIONS"]:
-        from libs.cache.cache import remove_from_cache
-
-        remove_from_cache(token)
-        return
     execute_modifying_query(REVOKE, (token,))

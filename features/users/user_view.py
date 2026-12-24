@@ -6,11 +6,9 @@ from libs.auth.pre_authorize import pre_authorize
 from libs.auth.require_auth import require_auth
 from libs.context.user_context import get_user_profile
 from libs.auth.credentials import hash_credential
-from libs.security.rate_limit import limiter
 from libs.logging.logging import logger
 
 user_bp = Blueprint('user', __name__)
-limiter.limit("100/minute")(user_bp)
 
 @user_bp.route('/list', methods=['GET'])
 @require_auth

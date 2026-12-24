@@ -1,37 +1,19 @@
-# film-zone
-Application code for Volleyball film tracking software
+# FilmZone
 
-## Local Workers quick start
+FilmZone is a volleyball film and statistics application for coaches and players.
 
-From the checkout root, start or rebuild the Worker at `http://localhost:8787`.
-Startup applies local D1 migrations and seeds disposable D1 and R2 fixtures.
+Start the local Worker and open [FilmZone](http://localhost:8787).
 
 ```sh
-export COMPOSE_FILE=docker-compose.workers-spike.yml
-docker compose up --build -d worker
+docker compose up --build
 ```
 
-To reseed the fixtures in the same shell:
+Compose applies local D1 migrations and seeds synthetic D1 and R2 data on first startup. The default coach is `browser-coach` with password `coach-pass`. The player access code is `player-access`.
+
+Run the regression suite in a disposable Compose project.
 
 ```sh
-docker compose stop worker
-docker compose run --rm --no-deps seed
-docker compose up --build -d worker
+sh tests/integration/run.sh
 ```
 
-**Destructive reset for disposable local state only.** These commands delete
-the Workers binding volume and recreate it with fresh fixtures.
-
-```sh
-docker compose down --volumes
-docker compose up --build -d worker
-```
-
-Run `unset COMPOSE_FILE` before switching back to the default Compose workflow.
-
-## Local Worker acceptance
-
-Run `tests/acceptance/run.sh` from the checkout root to run pytest and Chromium
-through Docker Compose. The runner uses port 8789 by default
-(`FILMZONE_ACCEPTANCE_PORT` overrides it), starts with fresh D1 and R2 state,
-checks persistence across a Worker restart, and removes the test stack on exit.
+See [Development](docs/development.md) for migration, seeding, reset, and individual test commands.

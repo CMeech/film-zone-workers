@@ -56,13 +56,6 @@ class EnvConfig:
         self.ADMIN_PASSWORD = get_string("ADMIN_PASSWORD", environ=self._environ)
         self.ADMIN_USERNAME = get_string("ADMIN_USERNAME", environ=self._environ)
         self.ADMIN_DISPLAY_NAME = get_string("ADMIN_DISPLAY_NAME", environ=self._environ)
-        self.CACHE_TYPE = get_string("CACHE_TYPE", "SimpleCache", self._environ)
-        self.CACHE_DEFAULT_TIMEOUT = get_int("CACHE_DEFAULT_TIMEOUT", 600, self._environ)
-        self.CACHE_REDIS_HOST = get_string("CACHE_REDIS_HOST", "localhost", self._environ)
-        self.CACHE_REDIS_PORT = get_int("CACHE_REDIS_PORT", 6379, self._environ)
-        self.CACHE_REDIS_DB = get_int("CACHE_REDIS_DB", 0, self._environ)
-        self.CACHE_REDIS_PASSWORD = get_string("CACHE_REDIS_PASSWORD", environ=self._environ)
-        self.CACHE_REDIS_URL = get_string("CACHE_REDIS_URL", environ=self._environ)
         self.EXPLAIN_TEMPLATE_LOADING = get_bool(
             "EXPLAIN_TEMPLATE_LOADING", False, self._environ
         )
@@ -91,4 +84,3 @@ class EnvConfig:
         self.SESSION_COOKIE_SECURE = get_bool(
             "SESSION_COOKIE_SECURE", False, self._environ
         )
-        self.DB_FILE = get_string("DB_FILE", "stats-data/stats.db", self._environ)

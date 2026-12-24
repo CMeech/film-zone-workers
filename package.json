@@ -12,8 +12,7 @@
     "build-esbuild": "node esbuild.config.js --trace-warnings",
     "watch-tailwind": "tailwindcss -i ./assets/css/input.css -o ./static/css/tailwind.css --watch=always --verbose",
     "watch-bundler": "concurrently -k -n ESBUILD,TAILWIND -c green,cyan \"npm run build-esbuild\" \"npm run watch-tailwind\"",
-    "test:browser": "playwright test",
-    "test:browser:update": "playwright test --update-snapshots"
+    "test:browser": "playwright test"
   },
   "keywords": [],
   "author": "",

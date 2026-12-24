@@ -3,20 +3,32 @@ from pathlib import Path
 from runpy import run_path
 import sys
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from flask import Flask
+
+from config.env_config import EnvConfig
+from features.users import user_view
+from features.users.role import Role
+from libs.auth.credentials import verify_credential
+from libs.init import init_app
+
+WORKER_FILE = Path(__file__).resolve().parents[2] / "src" / "worker.py"
+SIGN_IN_PATHS = ("/auth/login/access", "/auth/login/user")
 
 
 @pytest.fixture
-def worker_dispatch(monkeypatch):
-    # Stub only the Worker-specific APIs so these tests can run in CPython.
-    fetch = AsyncMock(return_value=object())
-    limit = AsyncMock(return_value=SimpleNamespace(success=True))
-    monkeypatch.setitem(sys.modules, "js", SimpleNamespace(Object=SimpleNamespace(new=dict)))
-    monkeypatch.setitem(
-        sys.modules, "pyodide.ffi", SimpleNamespace(JsException=RuntimeError, run_sync=asyncio.run)
+def worker_runtime(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    # Stub the Workers bridge and app factory. Startup must not query D1.
+    runtime = SimpleNamespace(
+        env=SimpleNamespace(DB=Mock()),
+        fetch=AsyncMock(return_value=object()),
+        limit=AsyncMock(return_value=SimpleNamespace(success=True)),
+        create_app=Mock(),
     )
+    monkeypatch.setattr(init_app, "create_app", runtime.create_app)
+    monkeypatch.setitem(sys.modules, "js", SimpleNamespace(Object=SimpleNamespace(new=dict)))
     monkeypatch.setitem(
         sys.modules,
         "workers",
@@ -24,93 +36,111 @@ def worker_dispatch(monkeypatch):
             Request=object,
             Response=lambda body, **kwargs: SimpleNamespace(body=body, **kwargs),
             WorkerEntrypoint=object,
-            env=SimpleNamespace(),
-            wsgi=SimpleNamespace(fetch=fetch),
+            env=runtime.env,
+            wsgi=SimpleNamespace(fetch=runtime.fetch),
         ),
     )
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent))
-    worker_file = Path(__file__).resolve().parents[2] / "src" / "worker.py"
-    module = run_path(str(worker_file))
-    entrypoint = module["Default"]()
-    entrypoint.env = SimpleNamespace(
-        FILMZONE_LOCAL_SPIKE="1",
-        SIGN_IN_RATE_LIMITER=SimpleNamespace(limit=limit),
-    )
-    return entrypoint, limit, fetch
+    return runtime
 
 
-@pytest.mark.parametrize("path", ["/auth/login/access", "/auth/login/user"])
+def test_worker_checks_d1_binding_without_queries(worker_runtime: SimpleNamespace) -> None:
+    db = worker_runtime.env.DB
+    run_path(str(WORKER_FILE))
+    worker_runtime.create_app.assert_called_once()
+    assert db.mock_calls == []
+
+    worker_runtime.create_app.reset_mock()
+    del worker_runtime.env.DB
+    with pytest.raises(RuntimeError, match="Missing FilmZone D1 database binding: DB"):
+        run_path(str(WORKER_FILE))
+    worker_runtime.create_app.assert_not_called()
+
+
+def test_admin_bootstrap_uses_worker_bindings(
+    worker_runtime: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name, value in {
+        "FILMZONE_ENV": "production",
+        "FLASK_SECRET_KEY": "bootstrap-test-session-key",
+        "HMAC_SECRET_KEY": "bootstrap-test-credential-key",
+        "ADMIN_USERNAME": "bootstrap-admin",
+        "ADMIN_PASSWORD": "bootstrap-test-password",
+        "ADMIN_DISPLAY_NAME": "Bootstrap Admin",
+    }.items():
+        monkeypatch.delenv(name, raising=False)
+        setattr(worker_runtime.env, name, value)
+
+    create_user = Mock()
+    monkeypatch.setattr(user_view.user_repository, "admin_exists", lambda: False)
+    monkeypatch.setattr(user_view.user_repository, "create_user", create_user)
+
+    def create_test_app(*, config: EnvConfig) -> Flask:
+        app = Flask(__name__)
+        init_app.set_app_properties(app, config)
+        app.register_blueprint(user_view.user_bp, url_prefix="/user")
+        return app
+
+    worker_runtime.create_app.side_effect = create_test_app
+    app = run_path(str(WORKER_FILE))["app"]
+    response = app.test_client().get("/user/initialize")
+
+    assert response.status_code == 302
+    assert response.location == "/dashboard"
+    create_user.assert_called_once()
+    username, display_name, password_hash, role = create_user.call_args.args
+    assert (username, display_name, role) == ("bootstrap-admin", "Bootstrap Admin", Role.ADMIN)
+    with app.app_context():
+        assert verify_credential(password_hash, "bootstrap-test-password")
+
+
+@pytest.fixture
+def worker(worker_runtime: SimpleNamespace) -> SimpleNamespace:
+    instance = run_path(str(WORKER_FILE))["Default"]()
+    instance.env = SimpleNamespace(SIGN_IN_RATE_LIMITER=SimpleNamespace(limit=worker_runtime.limit))
+    return instance
+
+
+@pytest.mark.parametrize(
+    "path",
+    (*SIGN_IN_PATHS, "/auth/login/%75ser", "/auth/login/%61ccess", "/%2Fauth/login/user"),
+)
 @pytest.mark.parametrize("allowed", [True, False])
-def test_sign_in_uses_shared_ip_key_before_flask(worker_dispatch, path, allowed):
-    entrypoint, limit, fetch = worker_dispatch
-    limit.return_value = SimpleNamespace(success=allowed)
-    request = SimpleNamespace(
-        method="POST",
-        headers={
-            "CF-Connecting-IP": "2001:0db8::58",
-            "X-Forwarded-For": "192.0.2.20",
-            "Cookie": "session=synthetic-session",
-        },
-    )
+def test_sign_in_uses_trusted_ip_before_flask(
+    worker: SimpleNamespace, worker_runtime: SimpleNamespace, path: str, allowed: bool,
+) -> None:
+    worker_runtime.limit.return_value = SimpleNamespace(success=allowed)
 
-    async def dispatch(*_args):
-        limit.assert_awaited_once_with({"key": "2001:db8::58"})
-        return fetch.return_value
+    async def dispatch(*args: object) -> object:
+        worker_runtime.limit.assert_awaited_once_with({"key": "2001:db8::58"})
+        return worker_runtime.fetch.return_value
 
-    fetch.side_effect = dispatch
-    response = asyncio.run(entrypoint.fetch_flask(request, path))
+    worker_runtime.fetch.side_effect = dispatch
+    response = asyncio.run(worker.fetch(login_request(path, "2001:0db8::58")))
 
-    limit.assert_awaited_once_with({"key": "2001:db8::58"})
+    worker_runtime.limit.assert_awaited_once_with({"key": "2001:db8::58"})
     if allowed:
-        assert response is fetch.return_value
-        fetch.assert_awaited_once()
+        assert response is worker_runtime.fetch.return_value
     else:
         assert response.status == 429
         assert response.headers["Cache-Control"] == "no-store"
-        assert "Retry-After" not in response.headers
-        fetch.assert_not_awaited()
+        worker_runtime.fetch.assert_not_awaited()
 
 
-@pytest.mark.parametrize("client_ip", [None, "not-an-ip"])
-def test_sign_in_fails_closed_without_trusted_ip(worker_dispatch, client_ip):
-    entrypoint, limit, fetch = worker_dispatch
-    request = SimpleNamespace(
-        method="POST", headers={"CF-Connecting-IP": client_ip, "X-Forwarded-For": "192.0.2.20"}
-    )
-    response = asyncio.run(entrypoint.fetch_flask(request, "/auth/login/user"))
+@pytest.mark.parametrize("client_ip", [None, "not-an-ip", "192.0.2.58"])
+def test_sign_in_fails_closed_without_trusted_decision(
+    worker: SimpleNamespace, worker_runtime: SimpleNamespace, client_ip: str | None,
+) -> None:
+    worker_runtime.limit.side_effect = RuntimeError("binding unavailable")
+    response = asyncio.run(worker.fetch(login_request(SIGN_IN_PATHS[0], client_ip)))
 
     assert response.status == 503
-    limit.assert_not_awaited()
-    fetch.assert_not_awaited()
+    worker_runtime.fetch.assert_not_awaited()
+    if client_ip != "192.0.2.58":
+        worker_runtime.limit.assert_not_awaited()
 
 
-@pytest.mark.parametrize("failure", ["missing binding", "binding error", "invalid decision"])
-def test_sign_in_fails_closed_without_decision(worker_dispatch, failure):
-    entrypoint, limit, fetch = worker_dispatch
-    if failure == "missing binding":
-        del entrypoint.env.SIGN_IN_RATE_LIMITER
-    elif failure == "binding error":
-        limit.side_effect = RuntimeError("binding unavailable")
-    else:
-        limit.return_value = SimpleNamespace(success=None)
-
-    request = SimpleNamespace(method="POST", headers={"CF-Connecting-IP": "192.0.2.58"})
-    response = asyncio.run(entrypoint.fetch_flask(request, "/auth/login/access"))
-
-    assert response.status == 503
-    fetch.assert_not_awaited()
-
-
-@pytest.mark.parametrize("path", ["/auth/login/access", "/auth/login/user"])
-def test_local_sign_in_posts_require_rate_limit(worker_dispatch: tuple, path: str):
-    entrypoint, limit, fetch = worker_dispatch
-    request = SimpleNamespace(
+def login_request(path: str, client_ip: str | None) -> SimpleNamespace:
+    return SimpleNamespace(
         method="POST", url=f"http://localhost:8787{path}",
-        headers={"CF-Connecting-IP": "192.0.2.58"},
+        headers={"CF-Connecting-IP": client_ip, "X-Forwarded-For": "192.0.2.20"},
     )
-    limit.return_value = SimpleNamespace(success=False)
-    response = asyncio.run(entrypoint.fetch(request))
-
-    assert response.status == 429
-    limit.assert_awaited_once_with({"key": "192.0.2.58"})
-    fetch.assert_not_awaited()

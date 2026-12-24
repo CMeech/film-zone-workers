@@ -1,4 +1,4 @@
-name: Migration checks
+name: FilmZone checks
 
 on:
   pull_request:
@@ -8,52 +8,21 @@ permissions:
   contents: read
 
 jobs:
-  flask:
-    name: Flask pytest
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Run Flask suite
-        run: docker compose -f docker-compose.test.yml up --build --exit-code-from app-tests
-
-  workers:
-    name: Workers/D1 smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      COMPOSE_FILE: docker-compose.workers-spike.yml
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Migrate, seed and start local Worker
-        run: docker compose up --build -d worker
-      - name: Wait for the Worker
-        run: curl --fail --silent --show-error --retry 60 --retry-all-errors --retry-delay 2 --max-time 5 --retry-max-time 120 http://127.0.0.1:8787/auth/login/access -o /dev/null
-      - name: Run Worker smoke assertions
-        run: docker compose exec -T worker uv run pytest -q spike_checks.py
-      - name: Show migration, seed and Worker logs
-        if: failure()
-        run: docker compose logs --no-color migrate seed worker
-
-  browser:
-    name: Chromium fixtures
+  test:
+    name: Unit, D1 integration, and Chromium
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Run fixture suite
-        run: docker compose -f docker-compose.browser.yml up --build --exit-code-from browser-tests
-      - name: Retain browser reports and traces
+      - name: Run regression suites
+        run: sh tests/integration/run.sh
+        env:
+          FILMZONE_TEST_ARTIFACTS: ${{ runner.temp }}/filmzone-test-artifacts
+      - name: Retain Chromium reports and traces
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: chromium-failure-reports
-          path: |
-            playwright-report/
-            test-results/
+          path: ${{ runner.temp }}/filmzone-test-artifacts

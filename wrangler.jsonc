@@ -1,5 +1,5 @@
 {
-  "name": "filmzone-local-ssr-spike",
+  "name": "filmzone-local",
   "main": "src/worker.py",
   "compatibility_date": "2026-11-28",
   "compatibility_flags": ["python_workers"],
@@ -19,11 +19,11 @@
   }],
   "d1_databases": [{
     "binding": "DB",
-    "database_name": "filmzone-spike",
+    "database_name": "filmzone-local",
     "database_id": "00000000-0000-4000-8000-000000000051"
   }],
   "r2_buckets": [{
     "binding": "RESOURCES",
-    "bucket_name": "filmzone-spike"
+    "bucket_name": "filmzone-local"
   }]
 }

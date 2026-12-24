@@ -1,94 +1,70 @@
 # FilmZone development workflow
 
-All FilmZone application and project tooling runs through Docker Compose. Do
-not run Flask, Python, pytest, npm, dbmate, or frontend tooling directly on the
-host.
+Run application tooling through Docker Compose. A fresh checkout runs locally
+without Cloudflare credentials or Redis.
 
-## Development
-
-Development uses the Compose base plus its automatic override:
+## Start the Worker
 
 ```sh
-docker compose up --build --watch
+docker compose up --build
 ```
 
-The development override supplies a local-only `FLASK_SECRET_KEY`. Production
-does not use the override and still requires a private secret at startup.
+Open [FilmZone](http://localhost:8787). Set `FILMZONE_PORT` before startup to
+override the host port. Use `localhost` so the browser sends the development
+session cookie. Compose builds the browser assets inside the image.
 
-The first development build may take several minutes while Node, the native
-file watcher, and Python dependencies are built. Continued Docker layer
-progress is normal.
+The startup services apply pending D1 migrations in order and initialize the
+synthetic dataset in local D1 and R2 on first startup. A named Compose volume
+preserves both stores and the seed marker across restarts and rebuilds. Logs
+from `docker compose logs migrate seed worker` show setup and Worker errors.
 
-Open the application at `http://localhost:<port>`, not `127.0.0.1`. The
-development session cookie is scoped to `localhost`; using the IP address
-prevents the browser from returning it and can cause authentication or CSRF
-failures.
+| Role | Username | Password or access code |
+| --- | --- | --- |
+| Admin | `browser-admin` | `admin-pass` |
+| Coach | `browser-coach` | `coach-pass` |
+| Player | | `player-access` |
 
-## Production-like build
+## Migrate and seed separately
+
+Stop the Worker before explicitly running setup against the development volume.
 
 ```sh
-docker compose -f docker-compose.yml up --build
+docker compose stop worker
+docker compose run --rm --build --no-deps migrate
+docker compose run --rm --no-deps seed
+docker compose up -d --wait worker
 ```
 
-Production configuration is documented in `docs/production-configuration.md`.
-
-## Tests
+The seed command skips a previously initialized volume. To discard local
+changes and restore the initial fixtures, reset the development volume.
 
 ```sh
-docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
+docker compose down --volumes
+docker compose up --build
 ```
 
-The test Compose service overrides the production image entrypoint with
-`pytest` and mounts its database volume at `/app/stats-data`.
+Only run that reset for the local development project whose data you intend to
+discard. Offline SQLite backup import and VPS recovery use separate tooling and
+the historical migrations. Keep backups outside the development volume.
+
+## Run tests
+
+```sh
+sh tests/integration/run.sh              # all suites
+sh tests/integration/run.sh unit         # pytest without Wrangler
+sh tests/integration/run.sh integration  # pytest with local D1 and R2
+sh tests/integration/run.sh browser      # Chromium at 390x844 and 1440x900
+```
+
+The runner uses a fresh Compose project with isolated storage and removes that
+project on exit. Both integration and Playwright use migrations and synthetic
+fixtures in the disposable D1 and R2 bindings of the test Worker. CI runs the
+same command.
 
 ## Frontend assets
 
 `static/css/tailwind.css` and `static/js/**` are generated. Edit
-`assets/css/input.css` and `assets/js/**`, then rebuild through the development
-bundler service. Do not invoke `npm` directly on the host.
-
-## Browser regression tests
-
-The local Playwright workflow builds the production image (including Tailwind
-and esbuild), migrates and resets a dedicated `stats-playwright.db` volume,
-seeds deterministic users and feature data, and runs Chromium at `390x844` and
-`1440x900`:
-
-```sh
-docker compose -f docker-compose.browser.yml up --build \
-  --abort-on-container-exit --exit-code-from browser-tests
-```
-
-The stack never mounts `stats-data/stats.db` or the runtime `resources/`
-directory. It uses separate named volumes and the checked-in browser resource
-fixture. Each app start clears and reseeds the browser database, so repeated
-runs do not accumulate records. The fixture credentials are `browser-admin` /
-`admin-pass`, `browser-coach` / `coach-pass`, and player access code
-`player-access`.
-
-Approved screenshots are under `tests/browser/screenshots/`. Update them only
-after reviewing a deliberate visual change:
-
-```sh
-PLAYWRIGHT_SCRIPT=test:browser:update \
-  docker compose -f docker-compose.browser.yml up --build \
-  --abort-on-container-exit --exit-code-from browser-tests
-```
-
-On failure, inspect `playwright-report/` and `test-results/`; screenshot failures
-include expected, actual, and diff images named for the page and viewport.
-Traces can be opened from the Playwright container with `npx playwright
-show-trace <trace.zip>`. If the browser executable version does not match, keep
-the pinned `@playwright/test` package and the `mcr.microsoft.com/playwright`
-image tag identical. Remove disposable containers and volumes with:
-
-```sh
-docker compose -f docker-compose.browser.yml down --volumes
-```
-
-## Runtime data
-
-Treat `resources/` and `stats-data/` as runtime data, not source fixtures. A
-persistent development volume may contain accounts or passwords that differ
-from checked-in defaults; do not assume the default administrator credentials
-still work.
+`assets/css/input.css` and `assets/js/**`, then rebuild with
+`docker compose up --build`. The Worker image runs the Tailwind and esbuild
+tooling and serves the resulting files. Treat `resources/` and `stats-data/`
+as legacy runtime data.

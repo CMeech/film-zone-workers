@@ -22,35 +22,34 @@ Record task-specific implementation notes, one-off instructions, rationale, and 
 ## Application conventions
 
 - Before committing, add type hints to new or changed Python function arguments, give helpers descriptive names, name non-obvious conditions and numeric constants, and briefly explain why tricky library calls or workarounds are needed.
-- The app factory is `app.create_app()`, with initialization coordinated by `libs/init/init_app.py`.
+- The Worker entry point is `src/worker.py`. The Flask app factory is `libs.init.init_app.create_app()`.
 - Add a feature under `features/<feature>/`, normally separating its blueprint (`*_view.py`), repository (`*_repository.py`), and plain model object.
 - Register new blueprints in `features/register_views.py` and use a feature URL prefix.
 - Views render Jinja templates or return JSON. Templates live under `templates/<feature>/`; browser code lives under `assets/js/components/<feature>/`.
-- Repositories own SQL. Use parameterized queries and the helpers in `features/db/db.py`; use an explicit connection for multi-query transactions.
-- Schema changes require a new timestamped dbmate migration under `db/migrations/`. Never edit an already-deployed migration merely to change current schema.
+- Repositories own SQL. Use parameterized queries and the D1 helpers in `features/db/db.py`. Use a D1 batch for atomic multi-statement writes.
+- Schema changes require a new timestamped SQL migration under `db/migrations/`. Preserve historical migration files and their dbmate markers.
 - Game stat JSON must remain compatible with `schemas/game_schema.json`.
 
 ## Authentication and tenant isolation
 
-- `@require_auth` must be the outer authorization prerequisite: it resolves the cached token into the request-local profile.
+- `@require_auth` must be the outer authorization prerequisite. It resolves the session token into the request-local profile.
 - Add `@pre_authorize([...])` for role-restricted operations. Existing privileged write roles are usually `Role.ADMIN` and `Role.COACH`.
 - Add `@team_required` to every team-scoped route. It validates the `activeTeamId` cookie against the authenticated user's team IDs and puts the ID in Flask `g`.
 - Decorator order is significant. Follow existing routes: `@route`, `@require_auth`, optional `@pre_authorize`, then `@team_required` (some older routes vary; preserve behavior unless the task is specifically an auth refactor).
 - Never trust a team ID, user ID, game ID, event ID, or resource ID just because it came from the browser. Fetch the record and verify it belongs to `get_active_team_id()` before reading, changing, or deleting it.
-- Coach login uses username/password; player login uses a shared access code. Both create an opaque token stored in Flask-Caching and put that token in the signed Flask session cookie.
+- Coach login uses a username and password, and player login uses a shared access code. Both create an opaque D1 session token and put that token in the signed Flask session cookie.
 - State-changing browser requests must include the CSRF token from `<meta name="csrf-token">` as `X-CSRFToken` (or submit a protected form).
 
 ## D1 query cost
 
-- **D1 is the Workers production database.** Usage counts rows scanned, including rows the query discards. Prioritize read savings on frequent queries.
+- **D1 is the only application database in development, CI, and production.** SQLite is reserved for offline legacy backup imports and independent VPS recovery. Usage counts rows scanned, including rows the query discards. Prioritize read savings on frequent queries.
 - Reuse existing keys and add only targeted indexes through new migrations. Keep team filters in parameterized SQL.
 - For hot queries, inform the developer to compare `EXPLAIN QUERY PLAN` and staging D1 `meta.rows_read` before and after. Verify that unrelated teams do not inflate team-scoped reads.
 
 ## Concurrency and state
 
 - Production can serve requests concurrently. Do not put request or user state in module globals. Flask `g` is request-local and is the established location for profile/team context.
-- SQLite connections are created per operation. Keep write transactions short; multi-step writes must use one connection and explicitly commit/rollback.
-- In-memory `SimpleCache` is process-local. Production authentication requires shared Redis configuration when multiple processes/instances serve traffic.
+- Keep D1 write batches short. Authentication sessions are shared through D1 across Worker instances.
 - File upload and database changes are separate operations today. For new work, handle partial failure and avoid filename collisions within a team.
 - Game tracking autosaves a whole JSON document after a debounce. Concurrent editors currently have last-write-wins behavior; do not imply stronger guarantees without adding versioning or locking.
 
@@ -91,6 +90,7 @@ wrong-role, wrong-team, and valid access paths.
 ### Compatibility with existing clients and data
 
 - Flag changes that break existing routes, form or response contracts, or loading, editing, and autosaving previously saved game stats. Preserve the existing contract and support stored game JSON, or use an explicitly approved breaking change with a data migration where needed. Flag schema changes that rewrite an already-deployed migration instead of adding a new one.
+- Flag application or regression paths that introduce a SQLite fallback. Historical schema and offline SQLite backup import and recovery remain supported.
 
 ### D1 reads on frequently used routes
 

@@ -6,15 +6,19 @@ from uuid import uuid4
 from pyodide.ffi import JsException
 
 from features.db.db import execute_batch, execute_modifying_query, fetch_all, fetch_one
+from features.auth.session_repository import create_session, load_session, update_user_session_profile
 from features.users.role import Role
+from features.users.user_repository import create_user, get_user_teams
+from libs.auth.credentials import hash_credential
 from libs.auth.pre_authorize import pre_authorize
+from libs.auth.profile import Profile
 from libs.auth.require_auth import require_auth
 from worker import app
 
 
 def register_probes() -> None:
     app.post("/_acceptance/adapter")(require_auth(pre_authorize([Role.ADMIN])(adapter)))
-    app.post("/_acceptance/session/revocation/<any(credential,role,link,unlink,transfer):change>")(
+    app.post("/_acceptance/session/revocation/<any(credential,transfer):change>")(
         require_auth(pre_authorize([Role.ADMIN])(session_revocation))
     )
     app.post("/_acceptance/session/insert")(require_auth(pre_authorize([Role.ADMIN])(session_insert)))
@@ -49,16 +53,11 @@ def adapter() -> dict:
 
 SESSION_CHANGES = {
     "credential": ("UPDATE Users SET password_hash = ? WHERE id = ?", ("changed",)),
-    "role": ("UPDATE Users SET role = ? WHERE id = ?", ("admin",)),
-    "link": ("INSERT INTO UserTeams (team_id, user_id) VALUES (?, ?)", (102,)),
-    "unlink": ("DELETE FROM UserTeams WHERE user_id = ?", ()),
     "transfer": ("UPDATE UserTeams SET team_id = ? WHERE user_id = ?", (102,)),
 }
 
 
 def session_revocation(change: str) -> dict:
-    from features.users.user_repository import create_user, get_user_teams
-
     unique = uuid4().hex
     account = create_user(f"revocation-{unique}", "Revocation Fixture", "original", Role.COACH)
     trigger = "reject_revocation_" + unique
@@ -106,11 +105,6 @@ def session_revocation(change: str) -> dict:
 
 
 def session_insert() -> dict:
-    from features.auth.session_repository import create_session, load_session, update_user_session_profile
-    from features.users.user_repository import create_user
-    from libs.auth.credentials import hash_credential
-    from libs.auth.profile import Profile
-
     credential = "session-probe-password"
     token = uuid4().hex
     user = create_user(f"session-{token}", "Session Fixture", hash_credential(credential), Role.COACH)

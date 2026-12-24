@@ -9,10 +9,8 @@ from libs.auth.team_required import team_required
 from libs.auth.use_team import use_team
 from libs.context.user_context import get_user_profile, get_active_team_id
 from libs.logging.logging import logger
-from libs.security.rate_limit import limiter
 
 announcement_bp = Blueprint('announcement', __name__)
-limiter.limit("120/minute")(announcement_bp)
 
 @announcement_bp.route('/list', methods=['GET'])
 @require_auth

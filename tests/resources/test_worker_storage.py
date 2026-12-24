@@ -1,4 +1,5 @@
 import asyncio
+import sys
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -11,7 +12,6 @@ from features.resources.resource import Resource
 
 
 def test_ambiguous_insert_retries_cleanup_for_only_its_own_key(monkeypatch):
-    import sys
 
     monkeypatch.setitem(sys.modules, "pyodide.ffi", SimpleNamespace(run_sync=asyncio.run))
     deleted = []
@@ -42,7 +42,6 @@ def test_ambiguous_insert_retries_cleanup_for_only_its_own_key(monkeypatch):
 
 
 def test_delete_can_finish_after_d1_failure(monkeypatch):
-    import sys
 
     monkeypatch.setitem(sys.modules, "pyodide.ffi", SimpleNamespace(run_sync=asyncio.run))
     resource = Resource(7, "same.pdf", "team-1/" + "a" * 32, 1)
@@ -76,7 +75,6 @@ def test_delete_can_finish_after_d1_failure(monkeypatch):
 def test_view_uses_metadata_to_select_which_bytes_to_fetch(
     monkeypatch, method, headers, status, expected_bytes
 ):
-    import sys
 
     monkeypatch.setitem(sys.modules, "pyodide.ffi", SimpleNamespace(run_sync=asyncio.run))
     monkeypatch.setitem(sys.modules, "js", SimpleNamespace(Object=SimpleNamespace(new=dict)))

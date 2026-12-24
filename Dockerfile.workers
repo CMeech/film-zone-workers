@@ -7,48 +7,51 @@ COPY templates templates
 COPY static static
 RUN npm run build-tailwind && NODE_ENV=production npm run build-esbuild
 
-FROM python:3.13-slim-bookworm AS worker
-COPY --from=assets /usr/local/bin/node /usr/local/bin/node
-COPY --from=assets /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
-    && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
-    && pip install --no-cache-dir uv==0.13.12
+FROM python:3.13-slim-bookworm AS application
+RUN pip install --no-cache-dir uv==0.13.12
 WORKDIR /app
-RUN npm install --no-save --no-package-lock --no-audit wrangler@4.170.0
 ENV PYTHONPATH=/app/src
+COPY pyproject.toml ./
 COPY config src/config
 COPY features src/features
 COPY libs src/libs
 COPY schemas src/schemas
 COPY templates src/templates
+COPY src/worker.py src/
+
+FROM application AS unit
+RUN uv sync --no-dev --group test
+COPY tests tests
+ENTRYPOINT [".venv/bin/python", "-m", "pytest", "-q", "tests", "--ignore=tests/integration"]
+
+FROM application AS worker
+COPY --from=assets /usr/local/bin/node /usr/local/bin/node
+COPY --from=assets /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && npm install --no-save --no-package-lock --no-audit wrangler@4.170.0
+COPY wrangler.jsonc ./
 COPY --from=assets /app/static public/static
 COPY src/_headers public/_headers
-COPY pyproject.toml wrangler.jsonc ./
-COPY tests/workers/fixture.sql tests/workers/spike_checks.py ./
-COPY src/worker.py src/
-COPY tests/workers/query_audit.py src/
 COPY db/migrations dbmate-migrations
 RUN mkdir migrations && for migration in dbmate-migrations/*.sql; do \
     awk '/^-- migrate:down/{exit} !/^-- migrate:up/' "$migration" > "migrations/${migration##*/}"; \
     done
-RUN uv sync
+COPY db/seed db/seed
+COPY tests/browser/fixtures tests/browser/fixtures
+RUN uv sync && uv run --no-sync pywrangler sync
+
+FROM worker AS test-worker
+RUN uv sync --group test
+COPY tests/integration tests/integration
+COPY tests/integration/entrypoint.py src/test_entrypoint.py
+COPY tests/integration/probes.py src/test_probes.py
+RUN sed -i 's|"main": "src/worker.py"|"main": "src/test_entrypoint.py"|' wrangler.jsonc
 
 FROM mcr.microsoft.com/playwright:v1.62.1-noble AS browser
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
-COPY tests/workers/browser_smoke.mjs ./
-
-FROM worker AS acceptance-worker
-RUN uv run --no-sync pywrangler sync
-COPY tests/acceptance tests/acceptance
-COPY tests/browser/fixtures tests/browser/fixtures
-COPY tests/acceptance/entrypoint.py src/acceptance_entrypoint.py
-COPY tests/acceptance/probes.py src/acceptance_probes.py
-# Keep the development bindings, migrations and runtime options in sync.
-RUN sed -i 's|"main": "src/worker.py"|"main": "src/acceptance_entrypoint.py"|' wrangler.jsonc
-
-FROM browser AS acceptance-browser
 COPY playwright.config.js ./
 COPY tests/browser tests/browser
-COPY tests/acceptance tests/acceptance
+ENTRYPOINT ["./node_modules/.bin/playwright", "test"]

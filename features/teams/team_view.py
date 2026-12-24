@@ -8,10 +8,8 @@ from libs.auth.set_team import set_team_header
 from features.auth.session_repository import update_user_session_profile
 from libs.context.user_context import get_user_profile
 from libs.logging.logging import logger
-from libs.security.rate_limit import limiter
 
 team_bp = Blueprint('team', __name__)
-limiter.limit("120/minute")(team_bp)
 
 @team_bp.route('/list', methods=['GET'])
 @require_auth

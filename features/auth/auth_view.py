@@ -3,11 +3,9 @@ from flask import Blueprint, flash, render_template, request, redirect, session,
 from libs.auth.set_team import expire_team_header, set_team_header
 from features.auth.session_repository import revoke_session
 from libs.logging.logging import logger
-from libs.security.rate_limit import limiter
 from features.auth.auth_service import authenticate_player_login, authenticate_coach_login
 
 auth_bp = Blueprint('auth', __name__)
-limiter.limit("60/minute")(auth_bp)
 
 @auth_bp.route('/login/access', methods=['GET', 'POST'])
 def access_login():

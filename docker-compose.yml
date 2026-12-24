@@ -1,23 +1,46 @@
-# To run this: docker-compose -f docker-compose.yml up -d
+x-worker: &worker
+  build:
+    context: .
+    dockerfile: Dockerfile.workers
+    target: worker
+  image: ${COMPOSE_PROJECT_NAME}-worker
+  environment:
+    WRANGLER_SEND_METRICS: "false"
+    FLASK_SECRET_KEY: local-synthetic-session-key
+    HMAC_SECRET_KEY: local-synthetic-credential-key
+  volumes:
+    - worker-state:/app/.wrangler/state
+
 services:
-  app:
-    build: .
-    container_name: film-zone
+  migrate:
+    <<: *worker
+    command: ["uv", "run", "--no-sync", "pywrangler", "d1", "migrations", "apply", "filmzone-local", "--local"]
+
+  seed:
+    <<: *worker
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["sh", "db/seed/seed.sh"]
+
+  worker:
+    <<: *worker
+    depends_on:
+      seed:
+        condition: service_completed_successfully
     ports:
-      - "60991:5000"
-    volumes:
-      - sqlite-data:/app/stats-data
-    environment:
-      - FILMZONE_ENV=production
-      - FLASK_SECRET_KEY=${FLASK_SECRET_KEY:-}
-      - HMAC_SECRET_KEY=${HMAC_SECRET_KEY:-}
-      - FLASK_ENV=production
-      - NODE_ENV=production
+      - "127.0.0.1:${FILMZONE_PORT:-8787}:8787"
+    command:
+      - sh
+      - -ec
+      - |
+        printf 'FLASK_SECRET_KEY=%s\nHMAC_SECRET_KEY=%s\n' "$$FLASK_SECRET_KEY" "$$HMAC_SECRET_KEY" > .dev.vars
+        exec uv run --no-sync pywrangler dev --local --ip 0.0.0.0 --port 8787
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5000/actuator/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+      test: ["CMD", ".venv/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8787/actuator/health', timeout=3).close()"]
+      interval: 2s
+      timeout: 4s
+      retries: 90
 
 volumes:
-  sqlite-data:
+  worker-state:

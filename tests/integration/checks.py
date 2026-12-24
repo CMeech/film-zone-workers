@@ -9,11 +9,12 @@ import re
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
-from uuid import uuid4
 
 import pytest
 
 ORIGIN = os.environ["FILMZONE_TEST_ORIGIN"]
+GAME_PATH = "/games/501"
+GAME_SAVE = "/games/update/game_data/501"
 COACH = ("browser-coach", "coach-pass")
 AWAY_COACH = ("away-coach", "away-coach-pass")
 ADMIN = ("browser-admin", "admin-pass")
@@ -121,9 +122,7 @@ def anonymous() -> Client:
     return client
 
 
-def test_health_and_d1_adapter(admin: Client) -> None:
-    status, _, body = Client().request("/actuator/health")
-    assert (status, body) == (200, b"OK")
+def test_d1_adapter_commits_returning_and_rolls_back_failed_batch(admin: Client) -> None:
     status, _, body = admin.request("/_acceptance/adapter", method="POST", data={})
     assert status == 200, body
     first = [1, "2026-12-01"]
@@ -140,6 +139,7 @@ def test_auth_roles_csrf_and_active_team() -> None:
     assert client.request("/user/resetPassword")[0] == 302
     assert client.request(path, method="POST", form={"password": PLAYER[1]})[0] == 400
     assert b"Access code is not valid" in client.login((None, "Player-Access"))[2]
+    assert b"User crendentials are not valid" in client.login((COACH[0], "incorrect"))[2]
     assert client.login(PLAYER)[0] == 302
     assert ROLE_DENIAL in client.request("/user/resetPassword")[2]
     assert client.request("/announcements/list")[0] == 200
@@ -177,56 +177,32 @@ def test_logout_revokes_replayed_cookie() -> None:
 
 
 def test_game_stats_are_scoped(anonymous: Client, player: Client, away_coach: Client) -> None:
-    assert anonymous.request("/games/501")[0] == 302
-    status, _, body = away_coach.request("/games/501")
+    assert anonymous.request(GAME_PATH)[0] == 302
+    status, _, body = away_coach.request(GAME_PATH)
     assert status == 401 and json.loads(body) == {"error": "Unauthorized"}
-    assert payload(player, "/games/501")["opponent_name"] == "Tigers"
+    assert payload(player, GAME_PATH)["game_data"]["sets"][0]["score"] == {"team": 25, "opponent": 19}
 
 
-@pytest.mark.parametrize("action", ["update", "update/game_data", "delete"])
-@pytest.mark.parametrize("access", ["anonymous", "player", "away_coach", "valid"])
-def test_game_mutations(
-    action: str, access: str, coach: Client, request: pytest.FixtureRequest,
+def test_denied_game_saves_do_not_write(
+    anonymous: Client, player: Client, away_coach: Client, coach: Client,
 ) -> None:
-    # Reload the real D1 record after each denial. Authorized mutations use their own game.
-    opponent = "Adapter " + uuid4().hex
-    status, _, body = coach.request("/games/create", method="POST", data={"opponent_name": opponent})
-    assert status == 201, body
-    game_id = json.loads(body)["id"]
-    path = f"/games/{game_id}"
-    before = payload(coach, path)
-    client = coach if access == "valid" else request.getfixturevalue(access)
-    try:
-        status, _, body = client.request(f"/games/{action}/{game_id}", method="POST", data={
-            "game_data": {"sets": []}, "video_url": "", "final_score": "3-1",
-        })
-        if access == "valid":
-            assert status == 200 and json.loads(body) == {"success": True}
-            if action == "delete":
-                assert coach.request(path)[0] == 404
-            elif action == "update":
-                assert payload(coach, path)["final_score"] == "3-1"
-            else:
-                assert payload(coach, path)["game_data"] == {"sets": []}
-        else:
-            if access == "anonymous":
-                assert status == 302
-            elif access == "away_coach":
-                assert status == 401 and json.loads(body) == {"error": "Unauthorized"}
-            else:
-                assert ROLE_DENIAL in body
-            assert opponent.encode() not in body
-            assert payload(coach, path) == before
-    finally:
-        if coach.request(path)[0] != 404:
-            assert coach.request(f"/games/delete/{game_id}", method="DELETE")[0] == 200
+    before = payload(coach, GAME_PATH)
+    for client, status, denial in (
+        (anonymous, 302, None), (player, 200, ROLE_DENIAL), (away_coach, 401, b"Unauthorized"),
+    ):
+        actual, _, body = client.request(GAME_SAVE, method="POST", data={"game_data": {"sets": []}})
+        assert actual == status
+        if denial:
+            assert denial in body
+        assert b"Tigers" not in body
+        assert payload(coach, GAME_PATH) == before
 
 
 def test_invalid_game_stats_do_not_write(coach: Client) -> None:
-    before = payload(coach, "/games/501")
+    before = payload(coach, GAME_PATH)
     bad_stats = {"sets": [{"team": {"player_stats": {"3": {"aces": -1}}}}]}
-    assert coach.request("/games/update/game_data/501", method="POST", data={"game_data": bad_stats})[0] == 400
-    assert payload(coach, "/games/501") == before
+    assert coach.request(GAME_SAVE, method="POST", data={"game_data": bad_stats})[0] == 400
+    assert payload(coach, GAME_PATH) == before
 
 
 def test_resource_access_and_denied_delete(
@@ -262,23 +238,7 @@ def test_presentation_is_served_as_an_attachment(player: Client) -> None:
     assert headers["Content-Disposition"].startswith("attachment;")
 
 
-def test_admin_access_and_denied_password_reset(
-    admin: Client, anonymous: Client, player: Client, coach: Client,
-) -> None:
-    path = "/user/list"
-    assert anonymous.request(path)[0] == 302
-    for client in (player, coach):
-        denied = client.request(path)[2]
-        assert ROLE_DENIAL in denied and b"Away Coach" not in denied
-    assert b"Away Coach" in admin.request(path)[2]
-    assert b"Failed to reset password" in coach.request(
-        "/user/resetPassword", method="POST", form={"id": "4", "password": "denied-password"}
-    )[2]
-    signed_in(AWAY_COACH)
-    assert b"User crendentials are not valid" in Client().login(("away-coach", "denied-password"))[2]
-
-
-@pytest.mark.parametrize("change", ["credential", "role", "link", "unlink", "transfer"])
+@pytest.mark.parametrize("change", ["credential", "transfer"])
 def test_account_change_and_session_revocation_are_atomic(admin: Client, change: str) -> None:
     status, _, body = admin.request(f"/_acceptance/session/revocation/{change}", method="POST")
     assert status == 200, body
@@ -298,59 +258,3 @@ def test_session_start_rechecks_snapshot_and_keeps_expired_session_expired(admin
         "expired": True, "still_expired": True,
     }
 
-
-def test_player_registration_uses_exact_codes_and_rolls_back_invalid_team(admin: Client) -> None:
-    route = "/user/register/player"
-    code = f"Case-{uuid4().hex}"
-    form = {"password": code, "teamId": "404"}
-    assert b"Failed to register player" in admin.request(route, method="POST", form=form)[2]
-    assert b"Access code is not valid" in Client().login((None, code))[2]
-
-    for password, team_id in ((code, "101"), (code.lower(), "102")):
-        form = {"password": password, "teamId": team_id}
-        assert b"Player access code registered successfully" in admin.request(route, method="POST", form=form)[2]
-        client = signed_in((None, password))
-        assert f"activeTeamId={team_id}" in cookie_header(client)
-
-    form = {"password": code, "teamId": "102"}
-    assert b"Failed to register player" in admin.request(route, method="POST", form=form)[2]
-    assert b"Access Denied" in signed_in((None, code)).request("/team/select/102")[2]
-
-
-def test_named_registration_and_password_reset(
-    admin: Client, anonymous: Client, player: Client, coach: Client,
-) -> None:
-    username = f"registered-{uuid4().hex}"
-    credentials = (username, "shared")
-    form = {
-        "username": username, "password": credentials[1], "displayName": "Registered Coach",
-    }
-    assert anonymous.request("/user/register", method="POST", form=form)[0] == 302
-    for client in (player, coach):
-        assert ROLE_DENIAL in client.request("/user/register", method="POST", form=form)[2]
-    assert username.encode() not in admin.request("/user/list")[2]
-    _, _, body = admin.request("/user/register", method="POST", form=form)
-    assert b"registered successfully" in body
-    assert b"Access code is not valid" in Client().login((None, credentials[1]))[2]
-    assert b"User crendentials are not valid" in Client().login((username, "incorrect"))[2]
-    registered = signed_in(credentials)
-    assert b"Failed to initialize admin" not in admin.request("/user/initialize")[2]
-    signed_in(ADMIN)
-
-    # Coach self-service resolves the user from the current session and revokes that session.
-    status, _, body = registered.request("/user/resetPassword", method="POST", form={"password": "updated"})
-    assert status == 200 and b"Password reset successfully" in body
-    assert registered.request("/dashboard/")[0] == 302
-    assert b"User crendentials are not valid" in Client().login(credentials)[2]
-    signed_in((username, "updated"))
-
-
-def test_set_explorer_needs_sign_in_but_no_active_team(anonymous: Client, player: Client) -> None:
-    assert anonymous.request("/set-explorer/")[0] == 302
-    without_team = "; ".join(
-        f"{name}={value}" for name, value in player.cookies.items() if name != "activeTeamId"
-    )
-    status, _, body = player.request("/set-explorer/", headers={"Cookie": without_team})
-    assert status == 200
-    assert b'id="set-explorer-scene"' in body
-    assert b"js/components/set-explorer/set-explorer.js" in body

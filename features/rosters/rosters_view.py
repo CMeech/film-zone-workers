@@ -5,12 +5,10 @@ from libs.auth.require_auth import require_auth
 from libs.auth.team_required import team_required
 from libs.context.user_context import get_active_team_id
 from libs.logging.logging import logger
-from libs.security.rate_limit import limiter
 from features.rosters.roster_repository import get_players_by_roster_id, add_player_to_roster
 from features.players.player_repository import create_player
 
 roster_bp = Blueprint('roster', __name__)
-limiter.limit("100/minute")(roster_bp)
 
 @roster_bp.route('/list', methods=['GET'])
 @require_auth

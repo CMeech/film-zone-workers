@@ -100,7 +100,10 @@ def worker(worker_runtime: SimpleNamespace) -> SimpleNamespace:
     return instance
 
 
-@pytest.mark.parametrize("path", SIGN_IN_PATHS)
+@pytest.mark.parametrize(
+    "path",
+    (*SIGN_IN_PATHS, "/auth/login/%75ser", "/auth/login/%61ccess", "/%2Fauth/login/user"),
+)
 @pytest.mark.parametrize("allowed", [True, False])
 def test_sign_in_uses_trusted_ip_before_flask(
     worker: SimpleNamespace, worker_runtime: SimpleNamespace, path: str, allowed: bool,

@@ -1,7 +1,7 @@
 from http import HTTPStatus
 from ipaddress import ip_address
 from os import environ
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from js import Object
 from workers import Request, Response, WorkerEntrypoint, env, wsgi
@@ -44,7 +44,10 @@ class Default(WorkerEntrypoint):
         if path.startswith("/static/"):
             return await self.env.ASSETS.fetch(request)
 
-        if request.method == "POST" and path in SIGN_IN_PATHS:
+        # WSGI decodes the path before Werkzeug normalizes its leading slash.
+        # This covers paths where decoding produces multiple leading slashes
+        flask_path = "/" + unquote(path).lstrip("/")
+        if request.method == "POST" and flask_path in SIGN_IN_PATHS:
             status = await self.sign_in_rejection(request.headers.get("CF-Connecting-IP"))
             if status is not None:
                 return Response(

@@ -66,6 +66,7 @@ try:
         [
             (301, "browser-coach", "Bring both jerseys and a water bottle.", "2026-08-15", 101, "Tournament reminder"),
             (302, "browser-coach", "Practice starts thirty minutes earlier.", "2026-08-14", 101, "Schedule update"),
+            (303, "browser-admin", "Junior Varsity only announcement.", "2026-08-15", 102, "Junior Varsity notices"),
         ],
     )
     connection.executemany(

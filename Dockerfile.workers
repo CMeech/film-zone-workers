@@ -38,3 +38,17 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY tests/workers/browser_smoke.mjs ./
+
+FROM worker AS acceptance-worker
+RUN uv run --no-sync pywrangler sync
+COPY tests/acceptance tests/acceptance
+COPY tests/browser/fixtures tests/browser/fixtures
+COPY tests/acceptance/entrypoint.py src/acceptance_entrypoint.py
+COPY tests/acceptance/probes.py src/acceptance_probes.py
+# Keep the development bindings, migrations and runtime options in sync.
+RUN sed -i 's|"main": "src/worker.py"|"main": "src/acceptance_entrypoint.py"|' wrangler.jsonc
+
+FROM browser AS acceptance-browser
+COPY playwright.config.js ./
+COPY tests/browser tests/browser
+COPY tests/acceptance tests/acceptance

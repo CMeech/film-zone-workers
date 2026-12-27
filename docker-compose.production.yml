@@ -1,0 +1,11 @@
+services:
+  terraform:
+    image: hashicorp/terraform:1.13.5
+    working_dir: /infra
+    volumes:
+      - ./infra/production:/infra
+    environment:
+      - CLOUDFLARE_API_TOKEN
+      - TF_CLOUD_ORGANIZATION
+      - TF_TOKEN_app_terraform_io
+      - TF_VAR_enable_worker_route

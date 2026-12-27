@@ -132,6 +132,7 @@ celerybeat.pid
 
 # Environments
 .env
+.dev.vars*
 .venv
 env/
 venv/
@@ -272,3 +273,10 @@ http-client.private.env.json
 resources/*
 # But keep the resources directory itself
 !resources/.gitkeep
+
+# Production infrastructure state and local inputs
+/infra/production/.terraform/
+/infra/production/*.tfstate*
+/infra/production/*.tfvars*
+/infra/production/*.tfplan
+/infra/production/.terraformrc

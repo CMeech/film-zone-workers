@@ -1,0 +1,45 @@
+{
+  "name": "filmzone-production",
+  "account_id": "f05d50248c0a88acfb74dcbecaddbc03",
+  "main": "src/worker.py",
+  "compatibility_date": "2026-11-28",
+  "compatibility_flags": ["python_workers"],
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  "keep_vars": true,
+  "logpush": false,
+  "observability": {
+    "enabled": false,
+    "logs": { "enabled": false, "invocation_logs": false },
+    "traces": { "enabled": false }
+  },
+  "secrets": {
+    "required": ["FLASK_SECRET_KEY", "HMAC_SECRET_KEY"]
+  },
+  "rules": [{ "type": "Text", "globs": ["schemas/game_schema.json"], "fallthrough": true }],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "ratelimits": [{
+    "name": "SIGN_IN_RATE_LIMITER",
+    "namespace_id": "58002",
+    "simple": { "limit": 60, "period": 60 }
+  }, {
+    "name": "GENERAL_RATE_LIMITER",
+    "namespace_id": "71002",
+    "simple": { "limit": 200, "period": 10 }
+  }],
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "filmzone-production",
+    "database_id": "de4fd8b8-4688-4a5c-8f67-6f3518af5ac6",
+    "migrations_dir": "migrations"
+  }],
+  "r2_buckets": [{
+    "binding": "RESOURCES",
+    "bucket_name": "filmzone-production"
+  }]
+}

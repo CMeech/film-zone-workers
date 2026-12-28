@@ -57,7 +57,7 @@ class Cloudflare:
             raise RuntimeError(f"Cloudflare API {path} did not report success.")
         return payload["result"]
 
-    def active_version(self) -> str:
+    def get_active_version(self) -> str:
         deployments = self.request(f"{self.worker}/deployments")["deployments"]
         if not deployments:
             raise RuntimeError("Production Worker has no deployment to use for recovery.")
@@ -66,7 +66,7 @@ class Cloudflare:
             raise RuntimeError("The production Worker must have one active version at 100%.")
         return str(UUID(versions[0]["version_id"]))
 
-    def select(self, sql: str) -> list[dict]:
+    def select_query(self, sql: str) -> list[dict]:
         result, = self.request(f"{self.database}/query", sql)
         if result.get("success") is not True:
             raise RuntimeError("Production D1 did not return a successful read.")
@@ -93,11 +93,11 @@ def verify_config() -> None:
 
 
 def migration_ledger(cloudflare: Cloudflare) -> tuple[set[str], list[str]]:
-    tables = {row["name"].lower() for row in cloudflare.select(
+    tables = {row["name"].lower() for row in cloudflare.select_query(
         "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name != '_cf_KV'"
     )}
     if "d1_migrations" in tables:
-        return tables, [row["name"] for row in cloudflare.select("SELECT name FROM d1_migrations ORDER BY id")]
+        return tables, [row["name"] for row in cloudflare.select_query("SELECT name FROM d1_migrations ORDER BY id")]
     return tables, []
 
 
@@ -113,7 +113,7 @@ def verify_migrations(cloudflare: Cloudflare) -> tuple[list[str], list[str]]:
     pending = packaged[len(applied):]
     # The initial schema history rebuilds Games. It is safe for the empty
     # production bootstrap, including a retry after a partial migration run.
-    if GAME_TABLE_REBUILD in pending and "games" in tables and cloudflare.select("SELECT 1 FROM Games LIMIT 1"):
+    if GAME_TABLE_REBUILD in pending and "games" in tables and cloudflare.select_query("SELECT 1 FROM Games LIMIT 1"):
         raise RuntimeError("The historical Games rebuild would discard existing rows. Reconcile D1 before release.")
     return packaged, pending
 
@@ -133,9 +133,9 @@ def wrangler(*args: str, output_path: Path | None = None) -> None:
 def deploy(commit: str, marker: str) -> str:
     Path(f"public/static/{marker}").write_text(f"{commit}\n", encoding="utf-8")
     with TemporaryDirectory() as directory:
-        output = Path(directory) / "wrangler.ndjson"
-        wrangler("deploy", "--message", f"FilmZone {commit}", output_path=output)
-        events = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
+        wranger_output = Path(directory) / "wrangler.ndjson"
+        wrangler("deploy", "--message", f"FilmZone {commit}", output_path=wrangler_output)
+        events = [json.loads(line) for line in wrangler_output.read_text(encoding="utf-8").splitlines()]
     deployments = [event for event in events if event.get("type") == "deploy"]
     if len(deployments) != 1 or deployments[0].get("worker_name") != WORKER_NAME:
         raise RuntimeError("Wrangler output did not identify a single production deployment.")
@@ -169,6 +169,7 @@ def smoke_test(commit: str, marker: str, access_headers: dict[str, str], initial
 
 
 def release(summary: dict[str, str]) -> None:
+    # verify secret setup and commit details
     commit = os.environ["GITHUB_SHA"]
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise RuntimeError("The release commit must be a full Git SHA.")
@@ -181,15 +182,19 @@ def release(summary: dict[str, str]) -> None:
                               (os.environ[key] for key in ACCESS_KEYS), strict=True))
 
     verify_config()
+
     cloudflare = Cloudflare(os.environ["CLOUDFLARE_API_TOKEN"])
     database = cloudflare.request(cloudflare.database)
     if database["uuid"] != DATABASE_ID or database["name"] != DATABASE_NAME:
         raise RuntimeError("Cloudflare D1 metadata does not match the production binding.")
-    previous = cloudflare.active_version()
+
+    previous = cloudflare.get_active_version()
     summary["Prior Worker version"] = previous
+
     secret_names = {entry["name"] for entry in cloudflare.request(f"{cloudflare.worker}/secrets")}
     if not WORKER_SECRETS <= secret_names:
         raise RuntimeError("Production Worker is missing required dashboard secrets.")
+
     packaged, pending = verify_migrations(cloudflare)
     print(f"Verified {WORKER_NAME} and D1 {DATABASE_NAME} ({DATABASE_ID}). Prior version: {previous}")
 
@@ -205,12 +210,15 @@ def release(summary: dict[str, str]) -> None:
     marker = f"filmzone-release-{uuid4().hex}.txt"
     version = deploy(commit, marker)
     summary["Worker version"] = version
-    if version == previous or cloudflare.active_version() != version:
+    if version == previous or cloudflare.get_active_version() != version:
         raise RuntimeError("Cloudflare did not report the new Worker version at 100% traffic.")
+
     print(f"Deployed {commit} as Worker version {version}. Starting HTTPS smoke check.")
+
     initial_route_setup = os.environ.get("INITIAL_ROUTE_SETUP") == "true"
     if initial_route_setup:
         print("The initial release allows up to 15 minutes for the operator to attach the protected Terraform route.")
+
     summary["Smoke check"] = "Started."
     smoke_test(commit, marker, access_headers, initial_route_setup)
     summary["Smoke check"] = "Passed. HTTPS health and the asset for this release both returned the expected body."

@@ -1,6 +1,7 @@
 name: FilmZone production release
 
 on:
+  # allow manual action running via CLI or GitHub UI
   workflow_dispatch:
     inputs:
       initial_route_setup:
@@ -8,9 +9,11 @@ on:
         type: boolean
         default: false
 
+# Allow source code reads
 permissions:
   contents: read
 
+# only allow one of these to run at a time
 concurrency:
   group: filmzone-production-release
   cancel-in-progress: false
@@ -46,6 +49,8 @@ jobs:
       - name: Verify the selected commit is still the protected branch tip
         env:
           GH_TOKEN: ${{ github.token }}
+          # --jq performs a JSON query of the API response (looks for a 'protected' property)
+          # 'tip' is a common name for the latest commit on a branch
         run: |
           tip=$(gh api "repos/$GITHUB_REPOSITORY/branches/master" --jq 'if .protected then .commit.sha else empty end')
           if [ "$tip" != "$GITHUB_SHA" ]; then
@@ -58,6 +63,7 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           INITIAL_ROUTE_SETUP: ${{ inputs.initial_route_setup }}
+        # run release.py
         run: |
           touch "$GITHUB_STEP_SUMMARY"
           docker compose -f docker-compose.production.yml run --rm --no-deps \

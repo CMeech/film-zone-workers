@@ -16,24 +16,27 @@ def packaged_migrations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list
     return migrations
 
 
-def test_empty_d1_can_bootstrap(packaged_migrations: list[str]) -> None:
-    cloudflare = Mock()
-    cloudflare.select.return_value = []
+@pytest.fixture
+def cloudflare() -> Mock:
+    client = release.Cloudflare("test-secret")
+    return Mock(spec_set=client, database=client.database, worker=client.worker)
+
+
+def test_empty_d1_can_bootstrap(packaged_migrations: list[str], cloudflare: Mock) -> None:
+    cloudflare.select_query.return_value = []
     packaged, pending = release.verify_migrations(cloudflare)
     assert packaged == pending == packaged_migrations
-    assert "'_cf_KV'" in cloudflare.select.call_args.args[0]
+    assert "'_cf_KV'" in cloudflare.select_query.call_args.args[0]
 
 
-def test_untracked_schema_blocks_migration(packaged_migrations: list[str]) -> None:
-    cloudflare = Mock()
-    cloudflare.select.return_value = [{"name": "Games"}]
+def test_untracked_schema_blocks_migration(packaged_migrations: list[str], cloudflare: Mock) -> None:
+    cloudflare.select_query.return_value = [{"name": "Games"}]
     with pytest.raises(RuntimeError, match="without migration history"):
         release.verify_migrations(cloudflare)
 
 
-def test_game_rebuild_blocks_if_game_rows_exist(packaged_migrations: list[str]) -> None:
-    cloudflare = Mock()
-    cloudflare.select.side_effect = [
+def test_game_rebuild_blocks_if_game_rows_exist(packaged_migrations: list[str], cloudflare: Mock) -> None:
+    cloudflare.select_query.side_effect = [
         [{"name": "Games"}, {"name": "d1_migrations"}],
         [{"name": packaged_migrations[0]}],
         [{"1": 1}],
@@ -42,9 +45,8 @@ def test_game_rebuild_blocks_if_game_rows_exist(packaged_migrations: list[str]) 
         release.verify_migrations(cloudflare)
 
 
-def test_divergent_ledger_blocks_migration(packaged_migrations: list[str]) -> None:
-    cloudflare = Mock()
-    cloudflare.select.side_effect = [
+def test_divergent_ledger_blocks_migration(packaged_migrations: list[str], cloudflare: Mock) -> None:
+    cloudflare.select_query.side_effect = [
         [{"name": "d1_migrations"}],
         [{"name": packaged_migrations[-1]}],
     ]
@@ -54,7 +56,7 @@ def test_divergent_ledger_blocks_migration(packaged_migrations: list[str]) -> No
 
 @pytest.mark.parametrize("failed_check", ["verify_config", "wrangler", "smoke_test"])
 def test_release_stops_at_failed_check(
-    failed_check: str, monkeypatch: pytest.MonkeyPatch, packaged_migrations: list[str],
+    failed_check: str, monkeypatch: pytest.MonkeyPatch, packaged_migrations: list[str], cloudflare: Mock,
 ) -> None:
     commit = "a" * 40
     prior_version = "9497a92f-07c0-41f8-a593-66bdd3789aad"
@@ -62,12 +64,11 @@ def test_release_stops_at_failed_check(
     monkeypatch.setenv("GITHUB_SHA", commit)
     for key in ("CLOUDFLARE_API_TOKEN", *release.ACCESS_KEYS):
         monkeypatch.setenv(key, "test-secret")
-    cloudflare = Mock()
     cloudflare.request.side_effect = [
         {"uuid": release.DATABASE_ID, "name": release.DATABASE_NAME},
         [{"name": name} for name in release.WORKER_SECRETS],
     ]
-    cloudflare.active_version.side_effect = [prior_version, new_version]
+    cloudflare.get_active_version.side_effect = [prior_version, new_version]
     monkeypatch.setattr(release, "Cloudflare", Mock(return_value=cloudflare))
     monkeypatch.setattr(release, "verify_config", Mock())
     monkeypatch.setattr(release, "verify_migrations", Mock(return_value=(packaged_migrations, packaged_migrations)))
@@ -78,8 +79,9 @@ def test_release_stops_at_failed_check(
     error = subprocess.CalledProcessError(1, "wrangler") if failed_check == "wrangler" else RuntimeError("failed check")
     getattr(release, failed_check).side_effect = error
     summary = {}
-    with pytest.raises(type(error)):
+    with pytest.raises(type(error)) as raised:
         release.release(summary)
+    assert raised.value is error
     if failed_check == "smoke_test":
         assert summary["Prior Worker version"] == prior_version
         assert summary["Worker version"] == new_version

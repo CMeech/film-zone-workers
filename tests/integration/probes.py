@@ -3,6 +3,7 @@
 from datetime import date, datetime
 from uuid import uuid4
 
+from flask import Flask
 from pyodide.ffi import JsException
 
 from features.db.db import execute_batch, execute_modifying_query, fetch_all, fetch_one
@@ -13,10 +14,9 @@ from libs.auth.credentials import hash_credential
 from libs.auth.pre_authorize import pre_authorize
 from libs.auth.profile import Profile
 from libs.auth.require_auth import require_auth
-from worker import app
 
 
-def register_probes() -> None:
+def register_probes(app: Flask) -> None:
     app.post("/_acceptance/adapter")(require_auth(pre_authorize([Role.ADMIN])(adapter)))
     app.post("/_acceptance/session/revocation/<any(credential,transfer):change>")(
         require_auth(pre_authorize([Role.ADMIN])(session_revocation))

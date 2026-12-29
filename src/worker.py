@@ -1,10 +1,12 @@
 from http import HTTPStatus
 from ipaddress import ip_address
 from os import environ
+from typing import ClassVar
 from urllib.parse import unquote, urlsplit
 
+from flask import Flask
 from js import Object
-from workers import Request, Response, WorkerEntrypoint, env, wsgi
+from workers import Request, Response, WorkerEntrypoint, wsgi
 
 from config.config import getConfig
 from features.db.db import require_d1_binding
@@ -26,21 +28,21 @@ CONFIG_BINDINGS = (
     "SESSION_COOKIE_NAME",
 )
 
-# Validate the binding during Worker initialization without preparing a query.
-require_d1_binding(env)
-
-# Pass a copy of the settings to Flask without mutating the process environment.
-worker_environ = environ.copy()
-for setting in CONFIG_BINDINGS:
-    value = getattr(env, setting, None)
-    if value is not None:
-        worker_environ[setting] = value
-
-app = create_app(config=getConfig(worker_environ))
-
 
 class Default(WorkerEntrypoint):
+    _app: ClassVar[Flask | None] = None
+
+    def _create_flask_app(self) -> Flask:
+        worker_environ = environ.copy()
+        for setting in CONFIG_BINDINGS:
+            value = getattr(self.env, setting, None)
+            if value is not None:
+                worker_environ[setting] = value
+        return create_app(config=getConfig(worker_environ))
+
     async def fetch(self, request: Request) -> Response:
+        # Cloudflare imports the module for its deploy snapshot before request bindings are available.
+        require_d1_binding(self.env)
         path = urlsplit(request.url).path
         # WSGI decodes the path before Werkzeug normalizes its leading slash.
         # This covers paths where decoding produces multiple leading slashes
@@ -60,7 +62,11 @@ class Default(WorkerEntrypoint):
             return Response(status.phrase, status=int(status), headers=headers)
         if path.startswith("/static/"):
             return await self.env.ASSETS.fetch(request)
-        return await wsgi.fetch(app, request, self.env)
+        # Initialize once per isolate, synchronously before yielding to WSGI.
+        entrypoint = type(self)
+        if entrypoint._app is None:
+            entrypoint._app = self._create_flask_app()
+        return await wsgi.fetch(entrypoint._app, request, self.env)
 
     async def rate_limit_rejection(
         self, client_ip: str | None, *, is_sign_in: bool,

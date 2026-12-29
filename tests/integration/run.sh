@@ -39,7 +39,7 @@ case "${1:-all}" in
         ;;
     integration)
         compose up --build --wait worker
-        compose run --rm integration
+        compose run --rm --no-deps integration
         ;;
     browser)
         compose up --build --wait worker
@@ -48,7 +48,7 @@ case "${1:-all}" in
     all)
         compose run --rm --build unit
         compose up --build --wait worker
-        compose run --rm integration
+        compose run --rm --no-deps integration
         compose down --volumes
         compose up --no-build --wait worker
         run_browser

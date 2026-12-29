@@ -1,0 +1,72 @@
+name: FilmZone production release
+
+on:
+  # allow manual action running via CLI or GitHub UI
+  workflow_dispatch:
+    inputs:
+      initial_route_setup:
+        description: Allow time to attach the protected Terraform route after the first deploy
+        type: boolean
+        default: false
+
+# Allow source code reads
+permissions:
+  contents: read
+
+# only allow one of these to run at a time
+concurrency:
+  group: filmzone-production-release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/master' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Run Compose regression suites
+        run: sh tests/integration/run.sh
+
+  release:
+    needs: test
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build and check the production package
+        run: |
+          docker compose -f docker-compose.production.yml build release
+          docker compose -f docker-compose.production.yml run --rm --no-deps release \
+            uv run --no-sync pywrangler deploy --config wrangler.production.jsonc --dry-run
+      - name: Verify the selected commit is still the protected branch tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # --jq performs a JSON query of the API response (looks for a 'protected' property)
+          # 'tip' is a common name for the latest commit on a branch
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/branches/master" --jq 'if .protected then .commit.sha else empty end')
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::error::Master has moved or is unprotected. Dispatch from the current reviewed, protected commit."
+            exit 1
+          fi
+      - name: Verify targets, migrate, deploy, and smoke test
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          INITIAL_ROUTE_SETUP: ${{ inputs.initial_route_setup }}
+        # run release.py
+        run: |
+          touch "$GITHUB_STEP_SUMMARY"
+          docker compose -f docker-compose.production.yml run --rm --no-deps \
+            -e CLOUDFLARE_API_TOKEN -e CF_ACCESS_CLIENT_ID -e CF_ACCESS_CLIENT_SECRET \
+            -e INITIAL_ROUTE_SETUP -e GITHUB_SHA -e GITHUB_STEP_SUMMARY=/release-summary \
+            -v "$GITHUB_STEP_SUMMARY:/release-summary" release

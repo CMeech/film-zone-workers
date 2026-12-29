@@ -1,4 +1,11 @@
 services:
+  release:
+    build:
+      context: .
+      dockerfile: Dockerfile.workers
+      target: release
+    command: [".venv/bin/python", "release.py"]
+
   terraform:
     image: hashicorp/terraform:1.13.5
     working_dir: /infra

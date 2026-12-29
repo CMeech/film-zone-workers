@@ -11,8 +11,10 @@ subject to a missing limiter receive HTTP 503.
 | `GENERAL_RATE_LIMITER` | 200 per 10 seconds for all requests except sign-in POSTs, including static assets |
 | `SIGN_IN_RATE_LIMITER` | 60 per 60 seconds across both sign-in POST endpoints |
 
-FilmZone checks for `DB` during Worker initialization. The local Wrangler
-configuration uses synthetic bindings for development.
+FilmZone lazily initializes the D1 binding on the first request routed to Flask in each isolate.
+This had to be done since CloudFlare was running the app code during development. At that point,
+the bindings are not available yet.
+The local Wrangler configuration uses synthetic bindings for development.
 
 | Setting | Purpose |
 | --- | --- |

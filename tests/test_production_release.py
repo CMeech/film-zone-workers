@@ -1,3 +1,4 @@
+import json
 import subprocess
 from pathlib import Path
 from unittest.mock import Mock
@@ -52,6 +53,24 @@ def test_divergent_ledger_blocks_migration(packaged_migrations: list[str], cloud
     ]
     with pytest.raises(RuntimeError, match="diverges"):
         release.verify_migrations(cloudflare)
+
+
+def test_deploy_reads_version_from_wrangler_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    commit = "a" * 40
+    marker = "filmzone-release-test.txt"
+    version = "7621aee9-5d3f-4cc9-8dc3-0448776aa392"
+    static = tmp_path / "public" / "static"
+    static.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+
+    def fake_wrangler(*args: str, output_path: Path) -> None:
+        assert args == ("deploy", "--message", f"FilmZone {commit}")
+        assert (static / marker).read_text(encoding="utf-8") == f"{commit}\n"
+        event = {"type": "deploy", "worker_name": release.WORKER_NAME, "version_id": version}
+        output_path.write_text(f"{json.dumps(event)}\n", encoding="utf-8")
+
+    monkeypatch.setattr(release, "wrangler", fake_wrangler)
+    assert release.deploy(commit, marker) == version
 
 
 @pytest.mark.parametrize("failed_check", ["verify_config", "wrangler", "smoke_test"])

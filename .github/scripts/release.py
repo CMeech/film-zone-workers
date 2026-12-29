@@ -133,7 +133,7 @@ def wrangler(*args: str, output_path: Path | None = None) -> None:
 def deploy(commit: str, marker: str) -> str:
     Path(f"public/static/{marker}").write_text(f"{commit}\n", encoding="utf-8")
     with TemporaryDirectory() as directory:
-        wranger_output = Path(directory) / "wrangler.ndjson"
+        wrangler_output = Path(directory) / "wrangler.ndjson"
         wrangler("deploy", "--message", f"FilmZone {commit}", output_path=wrangler_output)
         events = [json.loads(line) for line in wrangler_output.read_text(encoding="utf-8").splitlines()]
     deployments = [event for event in events if event.get("type") == "deploy"]

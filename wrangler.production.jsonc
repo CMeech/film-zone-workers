@@ -10,8 +10,8 @@
   "keep_vars": true,
   "logpush": false,
   "observability": {
-    "enabled": false,
-    "logs": { "enabled": false, "invocation_logs": false },
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false },
     "traces": { "enabled": false }
   },
   "secrets": {

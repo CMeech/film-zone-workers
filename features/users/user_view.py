@@ -19,10 +19,7 @@ def get_user_list():
 @user_bp.route('/initialize', methods=['GET'])
 def initialize_admin():
     try:
-        initialized = user_repository.admin_exists()
-        if initialized:
-            logger.info("Admin already initialized")
-        else:
+        if not user_repository.admin_exists():
             logger.info(f"Initializing admin with role {Role.ADMIN}")
             password = current_app.config["ADMIN_PASSWORD"]
             username = current_app.config["ADMIN_USERNAME"]

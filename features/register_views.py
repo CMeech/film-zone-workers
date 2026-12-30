@@ -57,7 +57,5 @@ def register_views(app: Flask):
         @app.route('/<path:path>')
         def catch_all(path):
             return redirect(url_for('dashboard.index'))
-
-        logger.info("Views registered successfully")
     except Exception as e:
         logger.fatal(f"Failed to register views: {e}")

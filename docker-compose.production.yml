@@ -15,4 +15,3 @@ services:
       - CLOUDFLARE_API_TOKEN
       - TF_CLOUD_ORGANIZATION
       - TF_TOKEN_app_terraform_io
-      - TF_VAR_enable_worker_route

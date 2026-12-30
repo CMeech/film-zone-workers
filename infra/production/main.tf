@@ -16,18 +16,11 @@ terraform {
 }
 
 locals {
-  account_id = "f05d50248c0a88acfb74dcbecaddbc03"
-  zone_id    = "5f6ea6f0b837fbea0eaa36afbd4d131f"
-  hostname   = "app.filmzone.ca"
-  name       = "filmzone-production"
-  dns_id     = "7cf08c589c1056f50b04a7788e30c338"
-}
-
-variable "enable_worker_route" {
-  description = "Attach the Worker after deployment, Access, and the host-specific HTTPS redirect are verified."
-  type        = bool
-  default     = false
-  nullable    = false
+  account_id       = "f05d50248c0a88acfb74dcbecaddbc03"
+  zone_id          = "5f6ea6f0b837fbea0eaa36afbd4d131f"
+  hostname         = "app.filmzone.ca"
+  name             = "filmzone-production"
+  custom_domain_id = "bcd0ff3ab03fb759d48f2c1f7ff4f18c6b9daf21"
 }
 
 resource "cloudflare_d1_database" "production" {
@@ -55,41 +48,37 @@ resource "cloudflare_r2_managed_domain" "resources" {
 }
 
 import {
-  to = cloudflare_dns_record.app
-  id = "${local.zone_id}/${local.dns_id}"
+  to = cloudflare_workers_custom_domain.app
+  id = "${local.account_id}/${local.custom_domain_id}"
 }
 
-data "cloudflare_dns_record" "app" {
-  zone_id       = local.zone_id
-  dns_record_id = local.dns_id
-}
-
-resource "cloudflare_dns_record" "app" {
-  zone_id = local.zone_id
-  name    = local.hostname
-  type    = "A"
-  content = sensitive(data.cloudflare_dns_record.app.content)
-  proxied = true
-  ttl     = 1
+resource "cloudflare_workers_custom_domain" "app" {
+  account_id       = local.account_id
+  zone_id          = local.zone_id
+  hostname         = local.hostname
+  service          = local.name
+  enabled          = true
+  previews_enabled = false
 
   lifecycle {
     prevent_destroy = true
-    # The existing origin is the fallback when the Worker route is detached.
-    ignore_changes = [content]
-
-    precondition {
-      condition     = data.cloudflare_dns_record.app.name == local.hostname && data.cloudflare_dns_record.app.type == "A"
-      error_message = "The import must match the existing app.filmzone.ca A record."
-    }
   }
 }
 
-resource "cloudflare_workers_route" "app" {
-  count = var.enable_worker_route ? 1 : 0
+removed {
+  from = cloudflare_dns_record.app
 
-  zone_id = cloudflare_dns_record.app.zone_id
-  pattern = "https://${cloudflare_dns_record.app.name}/*"
-  script  = local.name
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = cloudflare_workers_route.app
+
+  lifecycle {
+    destroy = false
+  }
 }
 
 output "d1_database_id" {
